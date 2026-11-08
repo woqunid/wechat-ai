@@ -32,7 +32,7 @@ const oneMinute = new Map();
 export function rateLimit(defaultLimit, setting) {
   return (req, res, next) => {
     const limit = Number(process.env[setting] || defaultLimit);
-    const key = `${req.ip}:${req.path}`;
+    const key = `${req.ip}:${req.route?.path || req.path}`;
     const now = Date.now();
     const state = oneMinute.get(key) || { start: now, count: 0 };
     if (now - state.start >= 60_000) { state.start = now; state.count = 0; }

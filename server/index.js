@@ -15,7 +15,7 @@ import { generationInstructions, inspectDraft, preferDraft, protectedFragments }
 import { recommendTemplates } from '../src/recommender.js';
 import { fetchModels, getAIConfig, getAIStatus, resolveAIConfig, resolveCredentials, safeAIStatus } from './ai-config.js';
 import { fetchRemoteImage, MAX_IMAGE_BYTES } from './remote-image.js';
-import { cleanupExpiredAssets, findImageFiles, imageDateDirectory, imageLifetime } from './image-storage.js';
+import { assetTokens, cleanupExpiredAssets, findImageFiles, imageDateDirectory, imageLifetime } from './image-storage.js';
 import { clearArticleStyles, layoutSource, LAYOUT_TIMEOUT_MS, validateLayoutDesign } from '../src/layout-design.js';
 import { renderArticle } from '../src/renderer.js';
 import { layoutInstructions } from './layout-rules.js';
@@ -33,6 +33,7 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 dotenv.config({ path: path.join(root, '.env') });
 const uploadDir = process.env.ASSET_DIR ? path.resolve(process.env.ASSET_DIR) : path.join(root, 'uploads');
 fs.mkdirSync(uploadDir, { recursive: true });
+const deleteTokens = assetTokens(uploadDir);
 const app = express();
 app.set('trust proxy', 'loopback');
 const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 20 * 1024 * 1024 } });
@@ -53,7 +54,7 @@ app.use((req, res, next) => {
   res.once('finish', () => console.info(JSON.stringify({ requestId, route: req.route?.path || req.path, method: req.method, status: res.statusCode, durationMs: Date.now() - start, ...(res.locals.modelUsages ? usageMeta(res.locals.modelUsages) : {}), ...(res.locals.modelFailure ? { modelFailure: res.locals.modelFailure } : {}) })));
   if (req.method === 'OPTIONS') {
     res.setHeader('Access-Control-Allow-Methods', 'GET,POST,DELETE,OPTIONS');
-    res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
+    res.setHeader('Access-Control-Allow-Headers', 'Content-Type, X-Asset-Token');
     return res.status(204).end();
   }
   next();
@@ -136,7 +137,7 @@ app.post('/api/articles/edit/attachments', rateLimit(60, 'RATE_EDIT_ATTACHMENTS_
     if (file.size > MAX_IMAGE_BYTES) return sendError(res, 413, 'FILE_TOO_LARGE', '图片不能超过10 MB');
     try {
       const asset = await cacheImage(file.buffer);
-      return res.json({ attachment: { kind: 'image', name, assetId: asset.id, cacheUrl: asset.cacheUrl, url: asset.url, mime: asset.mime, bytes: asset.bytes, width: asset.width, height: asset.height, expiresAt: asset.expiresAt } });
+      return res.json({ attachment: { kind: 'image', name, assetId: asset.id, cacheUrl: asset.cacheUrl, url: asset.url, mime: asset.mime, bytes: asset.bytes, width: asset.width, height: asset.height, expiresAt: asset.expiresAt, deleteToken: asset.deleteToken } });
     } catch (error) {
       return sendError(res, 400, error.code || 'INVALID_IMAGE', error.message || '图片无法处理');
     }
@@ -183,7 +184,7 @@ app.post('/api/articles/edit/attachments', rateLimit(60, 'RATE_EDIT_ATTACHMENTS_
       try {
         const asset = await cacheImage(imageBuffer);
         imageBytes += asset.bytes;
-        images.push({ assetId: asset.id, name: `${name} 图片 ${index + 1}`, cacheUrl: asset.cacheUrl, url: asset.url, mime: asset.mime, bytes: asset.bytes, width: asset.width, height: asset.height, expiresAt: asset.expiresAt });
+        images.push({ assetId: asset.id, name: `${name} 图片 ${index + 1}`, cacheUrl: asset.cacheUrl, url: asset.url, mime: asset.mime, bytes: asset.bytes, width: asset.width, height: asset.height, expiresAt: asset.expiresAt, deleteToken: asset.deleteToken });
       } catch { omittedImages++; }
     }
     return res.json({ attachment: { kind: 'document', name, text, charCount: text.length, images, ...(omittedImages ? { warning: `有${omittedImages}张内嵌图片无法提取或超过附件上限` } : {}) } });
@@ -210,7 +211,7 @@ async function cacheImage(buffer, sourceUrl) {
   await fs.promises.writeFile(path.join(uploadDir, relativePath), normalized.data);
   const cacheUrl = `/uploads/${relativePath}`;
   const publicUrl = publicAssetUrl(relativePath);
-  return { id, filename, mime: format.mime, width: normalized.info.width, height: normalized.info.height, bytes: normalized.info.size, cacheUrl, url: sourceUrl && !/^https:\/\//i.test(publicUrl) ? sourceUrl : publicUrl, ...(sourceUrl ? { sourceUrl } : {}), expiresAt: new Date(uploadedAt + imageLifetime()).toISOString(), pasteStatus: 'needs-manual' };
+  return { id, filename, mime: format.mime, width: normalized.info.width, height: normalized.info.height, bytes: normalized.info.size, cacheUrl, url: sourceUrl && !/^https:\/\//i.test(publicUrl) ? sourceUrl : publicUrl, ...(sourceUrl ? { sourceUrl } : {}), expiresAt: new Date(uploadedAt + imageLifetime()).toISOString(), pasteStatus: 'needs-manual', deleteToken: deleteTokens.sign(id) };
 }
 
 app.post('/api/assets/import', rateLimit(20, 'RATE_IMPORT_PER_MIN'), requireOrigin('此来源不能导入图片'), async (req, res) => {
@@ -239,9 +240,10 @@ app.post('/api/assets', rateLimit(60, 'RATE_ASSETS_PER_MIN'), upload.single('fil
   }
 });
 
-app.delete('/api/assets/:id', (req, res) => {
+app.delete('/api/assets/:id', rateLimit(120, 'RATE_ASSET_DELETE_PER_MIN'), requireOrigin(), (req, res) => {
   const id = req.params.id;
   if (!/^[a-zA-Z0-9_-]{1,80}$/.test(id)) return sendError(res, 400, 'INVALID_ID', '资源编号无效');
+  if (!deleteTokens.verify(id, req.get('x-asset-token'))) return sendError(res, 403, 'ASSET_TOKEN_INVALID', '无权删除此图片');
   const matches = findImageFiles(uploadDir, id);
   if (!matches.length) return sendError(res, 404, 'NOT_FOUND', '图片资源不存在');
   for (const name of matches) fs.rmSync(path.join(uploadDir, name), { force: true });

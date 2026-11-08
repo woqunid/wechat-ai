@@ -207,7 +207,7 @@ export function useAIEdit({ article, setArticle, assets, aiRequest, disabled, on
     let asset;
     try {
       asset = await readImageLink(value);
-      const attachment = { id: uid('att'), kind: 'image', name: linkName(asset.sourceUrl || value), assetId: asset.id, cacheUrl: asset.cacheUrl, url: asset.url, sourceUrl: asset.sourceUrl, mime: asset.mime, bytes: asset.bytes, width: asset.width, height: asset.height, expiresAt: asset.expiresAt, blob: asset.blob, previewUrl: asset.previewUrl };
+      const attachment = { id: uid('att'), kind: 'image', name: linkName(asset.sourceUrl || value), assetId: asset.id, cacheUrl: asset.cacheUrl, url: asset.url, sourceUrl: asset.sourceUrl, mime: asset.mime, bytes: asset.bytes, width: asset.width, height: asset.height, expiresAt: asset.expiresAt, deleteToken: asset.deleteToken, blob: asset.blob, previewUrl: asset.previewUrl };
       const next = [...latest.current.attachments, attachment];
       const limitError = imageLimitError(next);
       if (limitError) throw new Error(limitError);
@@ -228,7 +228,7 @@ export function useAIEdit({ article, setArticle, assets, aiRequest, disabled, on
     for (const block of next.blocks.filter(isImageBlock)) {
       const image = !registered.has(block.assetId) && images.find(item => item.assetId === block.assetId);
       if (!image?.blob) continue;
-      const asset = { id: image.assetId, filename: image.name, mime: image.mime, bytes: image.bytes, width: image.width, height: image.height, cacheUrl: image.cacheUrl, url: absoluteUrl(image.url || image.cacheUrl), ...(image.sourceUrl ? { sourceUrl: image.sourceUrl } : {}), expiresAt: image.expiresAt, pasteStatus: 'needs-manual', blob: image.blob };
+      const asset = { id: image.assetId, filename: image.name, mime: image.mime, bytes: image.bytes, width: image.width, height: image.height, cacheUrl: image.cacheUrl, url: absoluteUrl(image.url || image.cacheUrl), ...(image.sourceUrl ? { sourceUrl: image.sourceUrl } : {}), expiresAt: image.expiresAt, deleteToken: image.deleteToken, pasteStatus: 'needs-manual', blob: image.blob };
       await onRegisterAsset(asset);
       registered = new Map(registered).set(asset.id, { ...asset, previewUrl: image.previewUrl });
     }
@@ -249,7 +249,7 @@ export function useAIEdit({ article, setArticle, assets, aiRequest, disabled, on
     } catch (cause) { if (signal.aborted) throw cause; }
     if (!image.blob) throw new Error('附件图片缓存已过期，请移除后重新上传');
     const asset = await uploadAsset(image.blob, { filename: image.name || 'attachment.png', signal, fallback: '附件图片缓存恢复失败' });
-    return { ...image, assetId: asset.id, cacheUrl: asset.cacheUrl, mime: asset.mime, bytes: asset.bytes };
+    return { ...image, assetId: asset.id, cacheUrl: asset.cacheUrl, mime: asset.mime, bytes: asset.bytes, deleteToken: asset.deleteToken };
   };
   const ensureAttachmentCaches = async (values, signal) => Promise.all(values.map(async attachment => {
     if (attachment.kind === 'image') return { ...await ensureImageCache(attachment, signal) };

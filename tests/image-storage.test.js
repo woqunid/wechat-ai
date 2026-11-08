@@ -8,7 +8,7 @@ import path from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import sharp from 'sharp';
-import { cleanupExpiredAssets, findImageFiles, imageDateDirectory, imageLifetime } from '../server/image-storage.js';
+import { assetTokens, cleanupExpiredAssets, findImageFiles, imageDateDirectory, imageLifetime } from '../server/image-storage.js';
 import { articleWithHtml } from '../src/html-document.js';
 
 const day = 86_400_000;
@@ -140,8 +140,14 @@ test('上传、静态访问、生成校验、AI 读取和删除兼容新旧图�
   const article = articleWithHtml({ schemaVersion: 1, id: 'image-api', mode: 'create', title: '', summary: '', blocks: [], templateId: 'T01', settings: {}, createdAt: now, updatedAt: now }, '<section><p>图片读取测试</p><img data-asset-id="' + asset.id + '"><img data-asset-id="img_legacy"></section>');
   const edited = await post('/api/articles/edit', { article, prompt: '检查图片', attachments: [{ kind: 'image', name: '新图片', assetId: attachment.assetId }, { kind: 'image', name: '旧图片', assetId: 'img_legacy' }] });
   assert.equal(edited.message, '图片读取成功');
-  for (const [id, cacheUrl] of [[asset.id, asset.cacheUrl], [attachment.assetId, attachment.cacheUrl], ['img_legacy', '/uploads/img_legacy.png']]) {
-    assert.equal((await fetch(base + '/api/assets/' + id, { method: 'DELETE' })).status, 204);
+  const remove = (id, headers) => fetch(base + '/api/assets/' + id, { method: 'DELETE', headers });
+  assert.equal((await remove(asset.id)).status, 403);
+  assert.equal((await remove(asset.id, { 'X-Asset-Token': attachment.deleteToken })).status, 403);
+  assert.equal((await remove(asset.id, { 'X-Asset-Token': asset.deleteToken, Origin: 'https://attacker.example' })).status, 403);
+  assert.equal((await fetch(base + '/uploads/.asset-key')).ok, false);
+  await fs.access(path.join(assets, asset.cacheUrl.slice('/uploads/'.length)));
+  for (const [id, cacheUrl, token] of [[asset.id, asset.cacheUrl, asset.deleteToken], [attachment.assetId, attachment.cacheUrl, attachment.deleteToken], ['img_legacy', '/uploads/img_legacy.png', assetTokens(assets).sign('img_legacy')]]) {
+    assert.equal((await remove(id, { 'X-Asset-Token': token })).status, 204);
     assert.equal((await fetch(base + cacheUrl)).ok, false);
     await assert.rejects(fs.access(path.join(assets, cacheUrl.slice('/uploads/'.length))), { code: 'ENOENT' });
     assert.deepEqual(findImageFiles(assets, id), []);

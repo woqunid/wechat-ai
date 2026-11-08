@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 
@@ -26,6 +27,21 @@ function* imageFiles(uploadDir) {
 export function findImageFiles(uploadDir, id) {
   if (typeof id !== 'string' || !/^[a-zA-Z0-9_-]{1,80}$/.test(id)) return [];
   return [...imageFiles(uploadDir)].filter(filename => path.posix.basename(filename).startsWith(id + '.'));
+}
+
+// 删除令牌由上传时签发，密钥存放在图片目录的点文件中（静态服务默认不暴露点文件），重启后旧令牌仍有效。
+export function assetTokens(uploadDir) {
+  const file = path.join(uploadDir, '.asset-key');
+  try { fs.writeFileSync(file, crypto.randomBytes(32).toString('base64url'), { flag: 'wx', mode: 0o600 }); }
+  catch (error) { if (error.code !== 'EEXIST') throw error; }
+  const key = fs.readFileSync(file, 'utf8').trim();
+  const sign = id => crypto.createHmac('sha256', key).update(id).digest('base64url');
+  const verify = (id, token) => {
+    const actual = Buffer.from(typeof token === 'string' ? token : '');
+    const expected = Buffer.from(sign(id));
+    return actual.length === expected.length && crypto.timingSafeEqual(actual, expected);
+  };
+  return { sign, verify };
 }
 
 export function cleanupExpiredAssets(uploadDir, now = Date.now()) {

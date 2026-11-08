@@ -37,7 +37,7 @@ AI 生成、设计和编辑成功响应的 `meta` 均增加 `usage:{inputTokens,
 | POST | `/api/materials/parse` | `multipart/form-data`，字段 `files`，最多 5 份 DOCX/PDF/TXT/MD |
 | POST | `/api/assets` | `multipart/form-data`，字段 `file`，图片最多 10 MB |
 | POST | `/api/assets/import` | `{url}`，读取公网 HTTPS 图片并返回与本地上传一致的素材 |
-| DELETE | `/api/assets/:id` | 删除图片资源 |
+| DELETE | `/api/assets/:id` | 删除图片资源；请求头 `X-Asset-Token` 须为上传时返回的 `deleteToken`，校验来源，每来源默认每分钟 120 次（`RATE_ASSET_DELETE_PER_MIN`） |
 | POST | `/api/articles/generate` | create/polish 模式生成结构化文章；raw 模式由共享解析器在前端完成 |
 | POST | `/api/articles/design` | 根据全文或用户风格要求生成独立版式，保留全部原文与图片 |
 | POST | `/api/articles/edit` | 基于全文、引用和对话返回待确认的内容与排版修改方案 |

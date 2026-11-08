@@ -352,7 +352,8 @@ function WorkspaceApp() {
     ]);
     for (const id of ids) {
       if (protectedIds.has(id)) continue;
-      try { await fetch(`/api/assets/${encodeURIComponent(id)}`, { method: "DELETE" }); } catch {}
+      const token = assets.get(id)?.deleteToken;
+      try { if (token) await fetch(`/api/assets/${encodeURIComponent(id)}`, { method: "DELETE", headers: { "X-Asset-Token": token } }); } catch {}
       await deleteAsset(id);
       setAssets(current => { const next = new Map(current); next.delete(id); return next; });
     }
