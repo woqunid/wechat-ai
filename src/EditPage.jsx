@@ -328,7 +328,7 @@ export function EditPage({
           </button>
         </div>
       </header>
-      {historyOpen && <ArticleHistory onClose={() => setHistoryOpen(false)} onOpen={async record => { await onHistoryOpened(record); setHistoryOpen(false); }} setToast={setToast}/>}
+      {historyOpen && <ArticleHistory onClose={() => setHistoryOpen(false)} onOpen={async record => { if (await onHistoryOpened(record)) setHistoryOpen(false); }} setToast={setToast}/>}
       <div className={`edit-workspace${toolsOpen ? ' tools-open' : ''}`}>
         <main className="canvas-pane" ref={editorPane} onClickCapture={locateFromCanvas} onFocusCapture={locateFromCanvas}>
           <div className="canvas-toolbar">

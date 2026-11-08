@@ -90,6 +90,7 @@ export function CreatePage({
               ? "主题至少需要 5 个字符"
               : "请输入主题或添加素材"
             : "";
+  const hasMaterials = Boolean(input.topic.trim() || input.text.trim() || input.files.length || input.images.length);
   return (
     <main className="create-shell">
       <header className="brandbar">
@@ -149,14 +150,16 @@ export function CreatePage({
         drafts={drafts}
         onClose={() => setHistoryOpen(false)}
         onOpenDraft={async id => {
-          const hasMaterials = input.topic.trim() || input.text.trim() || input.files.length || input.images.length;
           if (hasMaterials && !window.confirm('继续编辑草稿将清空当前尚未生成的新文章素材，是否继续？')) return false;
           const opened = await openDraft(id);
           if (opened) setHistoryOpen(false);
           return opened;
         }}
         onDeleteDraft={removeDraft}
-        onOpen={async record => { await openHistory(record); setHistoryOpen(false); }}
+        onOpen={async record => {
+          if (hasMaterials && !window.confirm('打开历史记录将清空当前尚未生成的新文章素材，是否继续？')) return;
+          if (await openHistory(record)) setHistoryOpen(false);
+        }}
         setToast={setToast}
       />}
       {previewImage && assets.get(previewImage) && <div className="modal-backdrop" onClick={() => setPreviewImage(null)}><div className="asset-lightbox" role="dialog" aria-modal="true" aria-label="图片预览" onClick={event => event.stopPropagation()}><button className="modal-close" aria-label="关闭图片预览" onClick={() => setPreviewImage(null)}><X size={20}/></button><img src={assets.get(previewImage).previewUrl || assets.get(previewImage).cacheUrl || assets.get(previewImage).url} alt="素材预览"/></div></div>}

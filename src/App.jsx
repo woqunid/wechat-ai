@@ -556,6 +556,10 @@ function WorkspaceApp() {
   };
   const openHistory = async record => {
     if (record.expiresAt <= Date.now()) throw new Error("历史记录已过期");
+    const sameArticle = page === "edit" && article?.id === record.id;
+    const previous = sameArticle ? { article, generationInput, snapshot: savedSnapshot } : await loadDraft(record.id);
+    const content = ({ updatedAt, ...value }) => JSON.stringify(value);
+    if (previous && content(previous.article) !== content(record.article) && !window.confirm("这篇文章在保存历史之后还有修改，打开历史版本会覆盖这些修改，是否继续？")) return false;
     const restoredAssets = new Map(assets);
     for (const asset of record.assets) {
       const local = assets.get(asset.id);
@@ -568,12 +572,12 @@ function WorkspaceApp() {
       restoredAssets.set(asset.id, restored);
     }
     setAssets(restoredAssets);
-    if (page === "edit" && article) {
+    if (page === "edit" && article && !sameArticle) {
       clearTimeout(draftTimer.current);
       await persistDraft({ article, generationInput, snapshot: savedSnapshot });
     }
-    const previous = await loadDraft(record.id);
-    await enterEditor({ article: structuredClone(record.article), generationInput: previous?.generationInput || null, snapshot: null });
+    await enterEditor({ article: structuredClone(record.article), generationInput: previous?.generationInput || null, snapshot: previous?.snapshot || null });
+    return true;
   };
   const confirmRaw = async () => {
     if (navigationLock.current) return;
