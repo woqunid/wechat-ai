@@ -275,25 +275,31 @@ export async function loadAIEditConversation(articleId) {
 
 export async function saveAsset(asset, blob) {
   const db = await openDb();
-  await new Promise((resolve, reject) => {
-    const transaction = db.transaction('assets', 'readwrite');
-    transaction.objectStore('assets').put({ id: asset.id, asset: { ...asset, previewUrl: undefined }, blob });
-    transaction.oncomplete = resolve;
-    transaction.onerror = () => reject(transaction.error);
-    transaction.onabort = () => reject(transaction.error || new Error('图片保存失败'));
-  });
-  db.close();
+  try {
+    const { blob: embeddedBlob, previewUrl, ...metadata } = asset;
+    await new Promise((resolve, reject) => {
+      const transaction = db.transaction('assets', 'readwrite');
+      transaction.objectStore('assets').put({ id: asset.id, asset: metadata, blob: blob || embeddedBlob });
+      transaction.oncomplete = resolve;
+      transaction.onerror = () => reject(transaction.error);
+      transaction.onabort = () => reject(transaction.error || new Error('图片保存失败'));
+    });
+  } finally { db.close(); }
 }
 
 export async function loadAssets() {
   const db = await openDb();
-  const rows = await new Promise((resolve, reject) => {
-    const request = db.transaction('assets').objectStore('assets').getAll();
-    request.onsuccess = () => resolve(request.result);
-    request.onerror = () => reject(request.error);
-  });
-  db.close();
-  return rows.map(row => ({ ...row.asset, previewUrl: row.blob ? URL.createObjectURL(row.blob) : row.asset.cacheUrl || row.asset.url, blob: row.blob }));
+  try {
+    const rows = await new Promise((resolve, reject) => {
+      const request = db.transaction('assets').objectStore('assets').getAll();
+      request.onsuccess = () => resolve(request.result);
+      request.onerror = () => reject(request.error);
+    });
+    return rows.map(row => {
+      const blob = row.blob || row.asset.blob;
+      return { ...row.asset, previewUrl: blob ? URL.createObjectURL(blob) : row.asset.cacheUrl || row.asset.url, blob };
+    });
+  } finally { db.close(); }
 }
 
 export async function deleteAsset(id) {
@@ -377,7 +383,7 @@ export async function saveArticleVersion(article, assets = new Map(), label = '�
         const records = request.result.sort((a, b) => b.savedAt - a.savedAt);
         if (records.some(record => versionContent(record.article) === versionContent(article))) return;
         const referenced = new Set(article.blocks.map(block => block.assetId).filter(Boolean));
-        store.put({ id: `version_${crypto.randomUUID()}`, articleId: article.id, article, title: article.title || '未命名文章', savedAt: Date.now(), label,
+        store.put({ id: `version_${crypto.randomUUID()}`, articleId: article.id, article, title: article.title || '未命名文章', savedAt: Math.max(Date.now(), (records[0]?.savedAt || 0) + 1), label,
           assets: [...referenced].flatMap(id => {
             const asset = assets.get(id);
             if (!asset) return [];

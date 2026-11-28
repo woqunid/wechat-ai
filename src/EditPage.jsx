@@ -12,6 +12,7 @@ import { absoluteUrl, uploadAsset } from "./api.js";
 import { imageExpiry } from "./image-expiry.js";
 import { ConfirmDialog, Modal } from "./Modal.jsx";
 import { TemplateThumb } from "./TemplateThumb";
+import { articleLocation } from './document-model.js';
 
 const LayoutDesigner = React.lazy(() => import('./LayoutDesigner').then(module => ({ default: module.LayoutDesigner })));
 const TemplateLibrary = React.lazy(() => import('./TemplateLibrary').then(module => ({ default: module.TemplateLibrary })));
@@ -25,6 +26,7 @@ export function EditPage({
   onHistoryOpened,
   onImported,
   onCleanup,
+  onBeforeBackup,
   copyFailure,
   savedSnapshot,
   onSnapshotSaved,
@@ -164,6 +166,7 @@ export function EditPage({
   const activeKeyRef = useRef(null);
   const [activeKey, setActiveKey] = useState(null);
   const locateContent = (key, source) => {
+    key = articleLocation(article, key);
     activeKeyRef.current = key;
     setActiveKey(key);
     if (source === 'editor') return;
@@ -342,7 +345,7 @@ export function EditPage({
           </button>
         </div>
       </header>
-      {historyOpen && <React.Suspense fallback={null}><ArticleHistory onImported={onImported} onCleanup={onCleanup} onClose={() => setHistoryOpen(false)} onOpen={async record => { if (await onHistoryOpened(record)) setHistoryOpen(false); }} setToast={setToast}/></React.Suspense>}
+      {historyOpen && <React.Suspense fallback={null}><ArticleHistory onImported={onImported} onCleanup={onCleanup} onBeforeBackup={onBeforeBackup} onClose={() => setHistoryOpen(false)} onOpen={async record => { if (await onHistoryOpened(record)) setHistoryOpen(false); }} setToast={setToast}/></React.Suspense>}
       <div className={`edit-workspace${toolsOpen ? ' tools-open' : ''}`}>
         <main className="canvas-pane" ref={editorPane} onClickCapture={locateFromCanvas} onFocusCapture={locateFromCanvas}>
           <div className="canvas-toolbar">

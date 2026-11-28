@@ -44,6 +44,7 @@ export function CreatePage({
   openHistory,
   onImported,
   onCleanup,
+  onBeforeBackup,
   input,
   setInput,
   loading,
@@ -122,10 +123,8 @@ export function CreatePage({
             {input.topic.trim() && <div className="field-meta"><span>{input.topic.trim().length}/64</span></div>}
           </div>
           <div className="field-block material-field">
-            <div className="local-actions"><button className="text-link" disabled={loading} onClick={() => setMaterialsOpen(true)}>常用素材</button></div>
-            {input.mode === 'create' && <div className="local-actions"><button className="text-link" disabled={loading} onClick={() => setOutlineOpen(true)}>{input.outline ? '查看 / 调整大纲' : '先理清大纲'}</button>{input.outline && <small className="local-hint">生成时沿用已选大纲</small>}</div>}
             <label htmlFor="article-material">{input.mode === 'raw' || input.mode === 'polish' ? '原文' : '素材'}</label>
-            <div className="material-editor"><textarea id="article-material" value={input.text} disabled={loading} onChange={event => setInput({ ...input, text: event.target.value })} placeholder="粘贴文字、笔记，或在下方添加文件…"/><div className="material-footer"><span className={textCount > 30000 ? 'error' : ''}>{textCount.toLocaleString()} / 30,000 字</span>{input.text && <button className="text-link" disabled={loading} onClick={() => setInput({ ...input, text: '' })}>清空</button>}</div></div>
+            <div className="material-editor"><textarea id="article-material" value={input.text} disabled={loading} onChange={event => setInput({ ...input, text: event.target.value })} placeholder="粘贴文字、笔记，或在下方添加文件…"/><div className="material-footer"><span className={textCount > 30000 ? 'error' : ''}>{textCount.toLocaleString()} / 30,000 字</span><div className="material-footer-actions"><button className="text-link" disabled={loading} onClick={() => setMaterialsOpen(true)}>常用素材</button>{input.mode === 'create' && <button className="text-link" disabled={loading} onClick={() => setOutlineOpen(true)} title={input.outline ? '生成时沿用已选大纲' : '先梳理结构，再生成文章'}>{input.outline ? '调整大纲' : '先理清大纲'}</button>}{input.text && <button className="text-link" disabled={loading} onClick={() => setInput({ ...input, text: '' })}>清空</button>}</div></div></div>
             {inputError && (input.text || input.topic || input.files.length > 0) && <div className="field-validation">{inputError}</div>}
           </div>
           <div className={`upload-row${dragging ? ' is-dragging' : ''}`} onDragOver={event => { event.preventDefault(); setDragging(true); }} onDragLeave={event => { if (!event.currentTarget.contains(event.relatedTarget)) setDragging(false); }} onDrop={event => { event.preventDefault(); setDragging(false); if (!loading) addFiles(event.dataTransfer.files); }}>
@@ -163,6 +162,7 @@ export function CreatePage({
       {historyOpen && <Suspense fallback={null}><ArticleHistory
         onImported={onImported}
         onCleanup={onCleanup}
+        onBeforeBackup={onBeforeBackup}
         drafts={drafts}
         onClose={() => setHistoryOpen(false)}
         onOpenDraft={async id => {

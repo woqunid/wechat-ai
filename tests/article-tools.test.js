@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { ensureHtmlArticle, reconcileHtmlArticle } from '../src/document-model.js';
+import { articleLocation, ensureHtmlArticle, reconcileHtmlArticle } from '../src/document-model.js';
 import { publicationChecks } from '../src/publication-check.js';
 import { coverCrop } from '../src/cover-canvas.js';
 import { htmlPlainText } from '../src/html-document.js';
@@ -14,6 +14,7 @@ test('标题摘要修改保留原有版式，原来没有摘要时可以新增',
   assert.equal(next.title, '更新标题');
   assert.equal(next.summary, '新增摘要');
   assert.ok(next.html.includes('新增摘要'));
+  assert.ok(articleLocation(next, 'summary').startsWith('html:'));
   assert.deepEqual(next.blocks, original.blocks);
   assert.ok(htmlPlainText(next.html).includes('这是一段用于验证内容完整性的正文'));
 });

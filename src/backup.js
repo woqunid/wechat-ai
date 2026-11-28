@@ -47,7 +47,7 @@ export function remapStoredIds(value, mapping) {
 }
 
 export async function importBackup(backup) {
-  if (backup?.format !== 'weave-backup' || backup.version !== 1 || !backup.records || !Array.isArray(backup.assets)) throw new Error('请选择 Weave 导出的文章备份文件');
+  if (backup?.format !== 'weave-backup' || backup.version !== 1 || !backup.records || typeof backup.records !== 'object' || Array.isArray(backup.records) || !Array.isArray(backup.assets)) throw new Error('请选择 Weave 导出的文章备份文件');
   if (new Blob([JSON.stringify(backup)]).size > MAX_BACKUP_BYTES) throw new Error('备份文件不能超过150 MB');
   if (backup.assets.length > 1000) throw new Error('备份中的图片数量过多');
   const mapping = new Map();
@@ -59,7 +59,10 @@ export async function importBackup(backup) {
   for (const record of records.library) {
     if (!record || typeof record.id !== 'string' || typeof record.name !== 'string' || record.name.length > 40 || !['style', 'snippet', 'profile', 'material'].includes(record.kind)) throw new Error('备份中的收藏格式不正确');
     if (record.kind === 'material' && (typeof record.text !== 'string' || record.text.length > 30_000)) throw new Error('备份中的常用素材格式不正确');
-    if (record.kind === 'snippet') record.html = sanitizeHtml(record.html);
+    if (record.kind === 'snippet') {
+      if (typeof record.html !== 'string') throw new Error('备份中的固定内容格式不正确');
+      record.html = sanitizeHtml(record.html);
+    }
     if (record.kind === 'style' && (!ArticleSchema.shape.templateId.safeParse(record.templateId).success || typeof record.page !== 'string' || !record.styles || Object.values(record.styles).some(value => typeof value !== 'string'))) throw new Error('备份中的版式格式不正确');
   }
   for (const name of ['drafts', 'history', 'versions']) {

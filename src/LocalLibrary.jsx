@@ -1,11 +1,12 @@
 import { useEffect, useState } from 'react';
 import { Modal } from './Modal.jsx';
 import { listLocalRecords, saveLocalRecord, deleteLocalRecord } from './storage.js';
-import { applyStylePreset, captureSnippet, captureStylePreset, insertSnippet } from './local-presets.js';
+import { applyStylePreset, captureSnippet, captureStylePreset, insertSnippet, selectedBlockId } from './local-presets.js';
 import { htmlPlainText } from './html-document.js';
 import { renderArticle } from './renderer.js';
 import { getTemplate } from './templates.js';
 import { inspectLayoutPreview } from './layout-preview.js';
+import { unreadableText } from './readability.js';
 
 export function LocalLibrary({ article, assets, activeKey, onApply, onClose, setToast }) {
   const [records, setRecords] = useState([]);
@@ -15,7 +16,7 @@ export function LocalLibrary({ article, assets, activeKey, onApply, onClose, set
   const [busy, setBusy] = useState(false);
   const load = () => listLocalRecords('library').then(values => setRecords(values.filter(record => ['style', 'snippet'].includes(record.kind)).sort((a, b) => b.savedAt - a.savedAt)));
   useEffect(() => { load().catch(() => setError('收藏读取失败')); }, []);
-  const blockId = activeKey?.startsWith('block:') ? activeKey.slice(6) : null;
+  const blockId = selectedBlockId(article, activeKey);
   const capture = async kind => {
     if (busy) return;
     if (!name.trim()) { setError('先给收藏起个名字，方便下次查找'); return; }
@@ -29,6 +30,7 @@ export function LocalLibrary({ article, assets, activeKey, onApply, onClose, set
     setBusy(true); setError('');
     try {
       const next = record.kind === 'style' ? applyStylePreset(article, record) : insertSnippet(article, record, blockId);
+      if (unreadableText(next.html).size > unreadableText(article.html).size) throw new Error('收藏样式与当前文字颜色搭配后对比度不足，请调整颜色后再使用');
       await inspectLayoutPreview(renderArticle(next, getTemplate(next.templateId), assets, { mode: 'preview' }).html);
       onApply(next); onClose(); setToast(record.kind === 'style' ? '已应用收藏版式，可撤销' : '已插入收藏内容，可撤销');
     } catch (cause) { setError(cause.message || '应用失败，当前文章已保留'); }

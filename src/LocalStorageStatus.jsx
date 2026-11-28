@@ -13,7 +13,7 @@ export function LocalStorageStatus({ onCleanup, onUpdated, setToast }) {
   };
   return <details className="history-entry-details" onToggle={event => { if (event.currentTarget.open) refresh(); }}>
     <summary>本地存储与图片清理</summary>
-    {status && <small className="local-hint">{status.articles} 篇历史 · {status.drafts} 篇草稿 · {status.versions} 个恢复点 · {status.images} 张原图（{size(status.imageBytes)}）{status.quota ? `；网站占用 ${size(status.usage)} / 可用配额 ${size(status.quota)}` : ''}<br/>{status.persistent ? '浏览器已开启持久化存储。' : '可申请持久化存储，减少空间紧张时被浏览器回收的机会。'} 清除网站数据仍会删除本地内容，请定期备份。</small>}
+    {status && <small className="local-hint">{status.articles} 篇历史 · {status.drafts} 篇草稿 · {status.versions} 个恢复点 · {status.images} 张原图（{size(status.imageBytes)}）{status.quota ? `；网站占用 ${size(status.usage)} / 配额 ${size(status.quota)}` : ''}<br/>{status.persistent ? '浏览器已开启持久化存储。' : '可申请持久化存储，减少空间紧张时被浏览器回收的机会。'} 清除网站数据仍会删除本地内容，请定期备份。</small>}
     <div className="local-actions"><button className="text-link" disabled={busy || !navigator.storage?.persist || status?.persistent} onClick={async () => {
       try { const granted = await navigator.storage.persist(); await refresh(); setToast(granted ? '已开启本地持久化存储' : '浏览器暂未授予持久化存储，可以继续下载备份'); }
       catch { setToast('当前浏览器暂不支持申请持久化存储'); }

@@ -150,10 +150,13 @@ function WorkspaceApp() {
     setDrafts(records);
     setAssets(new Map(items.map(asset => [asset.id, asset])));
   };
-  const cleanupImages = async () => {
+  const prepareBackup = async () => {
     clearTimeout(inputTimer.current); clearTimeout(draftTimer.current);
     if (page === 'edit' && article) await persistDraft({ article, generationInput, snapshot: savedSnapshot }, { page: 'edit' });
     else await saveInputs(input);
+  };
+  const cleanupImages = async () => {
+    await prepareBackup();
     const result = await cleanupLocalImages();
     await refreshLocal();
     return result;
@@ -707,6 +710,7 @@ function WorkspaceApp() {
           openHistory={openHistory}
           onImported={refreshLocal}
           onCleanup={cleanupImages}
+          onBeforeBackup={prepareBackup}
           cancelGeneration={cancelGeneration}
           generate={generate}
           addFiles={addFiles}
@@ -726,6 +730,7 @@ function WorkspaceApp() {
           onHistoryOpened={openHistory}
           onImported={refreshLocal}
           onCleanup={cleanupImages}
+          onBeforeBackup={prepareBackup}
           savedSnapshot={savedSnapshot}
           onSnapshotSaved={saveArticleSnapshot}
           onSnapshotCleared={() => setSavedSnapshot(null)}

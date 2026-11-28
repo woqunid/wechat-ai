@@ -44,6 +44,12 @@ export function ensureHtmlArticle(article) {
   return article ? articleWithHtml(article, article.html || legacyHtml(article)) : article;
 }
 
+export function articleLocation(article, key) {
+  if (!article.html || key?.startsWith('html:')) return key;
+  const node = key?.startsWith('block:') ? findHtmlNode(article.html, key.slice(6)) : htmlElements(htmlTree(article.html)).find(node => node.attribs['data-preview-key'] === key);
+  return node ? `html:${node.attribs['data-node-id']}` : key;
+}
+
 export function reconcileHtmlArticle(previous, next) {
   if (!next) return next;
   if (!previous?.html || !next.html || next.html !== previous.html) return ensureHtmlArticle(next);

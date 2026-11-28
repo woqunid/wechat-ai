@@ -56,7 +56,8 @@ test('版本保留不同正文，忽略更新时间变化，并限制每篇容�
 test('含原图的备份导入为副本，不覆盖原文，HTML和语义图片使用同一新ID', async () => {
   const source = article();
   const blob = new Blob([new Uint8Array([137, 80, 78, 71, 1, 2])], { type: 'image/png' });
-  await saveAsset(assets().get('img_local'), blob);
+  await saveAsset({ ...assets().get('img_local'), blob }, blob);
+  assert.equal((await listLocalRecords('assets'))[0].asset.blob, undefined);
   await saveDraft({ article: source, generationInput: { text: '原始材料' } });
   await saveArticleHistory(source, assets());
   await updateArticleHistory(source.id, { archived: true });

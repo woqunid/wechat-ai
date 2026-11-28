@@ -1,7 +1,7 @@
 import { uid } from './core.js';
 import { CREATION_MODES, validTargetLength, WRITING_TONES } from './creation.js';
 import { ensureHtmlArticle } from './document-model.js';
-import { articleWithHtml, findHtmlNode, htmlElements, htmlTree, innerHtml, outerHtml, sanitizeHtml } from './html-document.js';
+import { articleWithHtml, cssDeclarations, findHtmlNode, htmlElements, htmlTree, innerHtml, outerHtml, sanitizeHtml } from './html-document.js';
 import { clearArticleStyles } from './layout-design.js';
 
 export function creationPreferences(value = {}) {
@@ -19,14 +19,35 @@ export function creationPreferences(value = {}) {
 }
 
 const typeOf = block => block.type === 'heading' ? `heading${block.level}` : block.type === 'imageCard' ? 'image' : block.type;
+export function selectedBlockId(article, key) {
+  if (!key?.startsWith('html:') && !key?.startsWith('block:')) return null;
+  let node = findHtmlNode(article.html, key.replace(/^(?:html|block):/, ''));
+  while (node) {
+    const id = node.attribs?.['data-node-id'];
+    if (article.blocks.some(block => block.id === id)) return id;
+    node = node.parent;
+  }
+  return null;
+}
+
 export function captureStylePreset(article, name) {
   const source = ensureHtmlArticle(article);
   const tree = htmlTree(source.html);
   const styles = {};
-  for (const field of ['title', 'summary']) styles[field] = htmlElements(tree).find(node => node.attribs['data-preview-key'] === field)?.attribs.style || '';
+  const styleOf = node => {
+    if (!node) return '';
+    const ancestors = [];
+    for (let parent = node.parent; parent; parent = parent.parent) ancestors.unshift(parent);
+    const inherited = new Map();
+    for (const parent of ancestors) for (const [key, value] of cssDeclarations(parent.attribs?.style)) {
+      if (['color', 'background-color', 'font-family', 'font-size', 'font-weight', 'font-style', 'line-height', 'letter-spacing', 'text-align'].includes(key)) inherited.set(key, value);
+    }
+    return [...new Map([...inherited, ...cssDeclarations(node.attribs.style)])].map(([key, value]) => `${key}:${value};`).join('');
+  };
+  for (const field of ['title', 'summary']) styles[field] = styleOf(htmlElements(tree).find(node => node.attribs['data-preview-key'] === field));
   for (const block of source.blocks) {
     const node = findHtmlNode(source.html, block.id);
-    styles[typeOf(block)] ??= node?.attribs.style || '';
+    styles[typeOf(block)] ??= styleOf(node);
   }
   return { id: uid('library'), kind: 'style', name: name.trim().slice(0, 40), templateId: article.templateId, page: tree.children.find(node => node.type === 'tag')?.attribs.style || '', styles, savedAt: Date.now() };
 }

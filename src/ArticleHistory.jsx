@@ -12,7 +12,7 @@ const savedTime = value => new Date(value).toLocaleString('zh-CN', { year: 'nume
 const expiredImages = record => (record.assets || []).filter(asset => assetExpired(asset)).length;
 const draftTime = value => new Date(value).toLocaleString('zh-CN', { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false });
 
-export function ArticleHistory({ onClose, onOpen, setToast, drafts, onOpenDraft, onDeleteDraft, onImported, onCleanup }) {
+export function ArticleHistory({ onClose, onOpen, setToast, drafts, onOpenDraft, onDeleteDraft, onImported, onCleanup, onBeforeBackup }) {
   const [records, setRecords] = useState(null);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(null);
@@ -74,6 +74,7 @@ export function ArticleHistory({ onClose, onOpen, setToast, drafts, onOpenDraft,
     if (busy) return;
     setBusy(id || 'backup');
     try {
+      await onBeforeBackup?.();
       downloadJson(await createBackup(id), `Weave文章备份-${new Date().toISOString().slice(0, 10)}.json`);
       setToast('备份已下载，包含正文、排版和本地原图');
     } catch (cause) { setToast(cause.message || '备份失败'); }
@@ -150,7 +151,7 @@ export function ArticleHistory({ onClose, onOpen, setToast, drafts, onOpenDraft,
   return <Modal ref={dialog} className="article-history-modal" aria-labelledby="article-history-title" onClose={onClose} closeLabel="关闭历史记录">
       <h2 id="article-history-title">历史记录</h2>
       <p className="article-history-retention">草稿和普通历史保留30天，归档文章在本浏览器长期保留。换设备前请下载含原图的备份。</p>
-      <div className="local-actions"><button className="text-link" disabled={Boolean(busy)} onClick={() => backup()}>下载全部备份</button><button className="text-link" disabled={Boolean(busy)} onClick={() => importInput.current.click()}>导入备份</button><input ref={importInput} hidden type="file" accept="application/json,.json" onChange={event => { restore(event.target.files[0]); event.target.value = ''; }}/></div>
+      <div className="local-actions"><button className="text-link" disabled={Boolean(busy)} onClick={() => backup()}>备份全部文章</button><button className="text-link" disabled={Boolean(busy)} onClick={() => importInput.current.click()}>导入备份</button><input ref={importInput} hidden type="file" accept="application/json,.json" onChange={event => { restore(event.target.files[0]); event.target.value = ''; }}/></div>
       <label className="local-field"><span className="sr-only">搜索文章</span><input value={query} onChange={event => setQuery(event.target.value)} placeholder="搜索标题、正文或标签" type="search"/></label>
       {view === 'saved' && <label className="local-check"><input type="checkbox" checked={archivedOnly} onChange={event => setArchivedOnly(event.target.checked)}/>只看归档文章</label>}
       {showDrafts && <div className="article-history-tabs" role="tablist" aria-label="历史记录类型">
