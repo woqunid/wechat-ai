@@ -3,6 +3,7 @@ import { ArrowLeft, ArrowRight, Check, ChevronDown, ChevronUp, FileText, History
 import { bodyLengthStatus, CREATION_MODES, TARGET_LENGTH_MAX, TARGET_LENGTH_MIN, TARGET_LENGTHS, validTargetLength, WRITING_TONES } from "./creation.js";
 import { AISettingsButton } from "./AISettingsButton";
 const ArticleHistory = lazy(() => import('./ArticleHistory').then(module => ({ default: module.ArticleHistory })));
+const WritingPreferences = lazy(() => import('./WritingPreferences').then(module => ({ default: module.WritingPreferences })));
 
 function TargetLengthSetting({ value, mode, disabled, onChange }) {
   const [customOpen, setCustomOpen] = useState(false);
@@ -64,6 +65,7 @@ export function CreatePage({
   const [previewImage, setPreviewImage] = useState(null);
   const isUploading = uploads.some(item => item.status !== 'error');
   const [historyOpen, setHistoryOpen] = useState(false);
+  const [preferencesOpen, setPreferencesOpen] = useState(false);
   const textCount =
     input.text.length +
     input.files.reduce((n, f) => n + (f.text?.length || 0), 0);
@@ -140,13 +142,14 @@ export function CreatePage({
           </section>}
         </div>
         <aside className="settings-column">
-          <div className="section-caption"><span>创作设置</span><Settings2 size={14}/></div>
+          <div className="section-caption"><span>创作设置</span><button className="text-link" disabled={loading} onClick={() => setPreferencesOpen(true)} title="保存和切换常用创作设置"><Settings2 size={12}/> 常用设置</button></div>
           <div className="setting-section"><label>方式</label><div className="mode-list">{Object.entries(CREATION_MODES).map(([id, { label, hint }]) => <button className={input.mode === id ? 'mode-option active' : 'mode-option'} key={id} disabled={loading} aria-pressed={input.mode === id} onClick={() => setInput({ ...input, mode: id })}><span><strong>{label}</strong><small>{hint}</small></span><span className="radio-dot">{input.mode === id && <Check size={11}/>}</span></button>)}</div></div>
           {input.mode !== 'raw' && <><div className="setting-section"><label>语气</label><div className="segmented">{Object.entries(WRITING_TONES).map(([id, { label, hint }]) => <button className={input.tone === id ? 'selected' : ''} key={id} title={hint} aria-pressed={input.tone === id} disabled={loading} onClick={() => setInput({ ...input, tone: id })}>{label}</button>)}</div></div><TargetLengthSetting value={input.targetLength} mode={input.mode} disabled={loading} onChange={targetLength => setInput(value => ({ ...value, targetLength }))}/></>}
           {input.mode !== 'raw' && aiConfigured === false && <div className="ai-config-error" role="status"><span>{aiPreferences.provider === 'personal' ? '请先完成个人 AI 配置' : platformStatus?.configurationError?.message || '平台 AI 尚未配置'}</span><button onClick={openService}>设置</button></div>}
           <div className="create-submit"><button className="primary-action" disabled={!valid || textCount > 30000 || loading || isUploading || (input.mode !== 'raw' && !aiConfigured)} onClick={generate}>{loading ? <><RefreshCw size={16} className="spin"/>生成中…</> : <>{input.mode === 'raw' ? <FileText size={16}/> : <Sparkles size={16}/>} {input.mode === 'raw' ? '开始排版' : input.mode === 'polish' ? '润色文章' : '生成文章'}<ArrowRight size={16}/></>}</button>{loading ? <div className="generation-feedback" role="status"><span className="activity-line"/><span>正在撰写与检查内容</span><button className="text-link" onClick={cancelGeneration}>取消</button></div> : <p className="submit-note">{isUploading ? '等待素材上传完成' : input.mode === 'raw' ? '保留原文，直接进入编辑' : aiConfigured ? '生成后可继续编辑与排版' : '选择可用的 AI 服务后开始创作'}</p>}</div>
         </aside>
       </section>
+      {preferencesOpen && <Suspense fallback={null}><WritingPreferences input={input} onChange={value => setInput(previous => ({ ...previous, ...value }))} onClose={() => setPreferencesOpen(false)} setToast={setToast}/></Suspense>}
       {historyOpen && <Suspense fallback={null}><ArticleHistory
         onImported={onImported}
         drafts={drafts}

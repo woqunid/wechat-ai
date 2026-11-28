@@ -1,5 +1,6 @@
 import { ArticleSchema, uid } from './core.js';
 import { ensureHtmlArticle } from './document-model.js';
+import { sanitizeHtml } from './html-document.js';
 import { DRAFT_LIFETIME, HISTORY_LIFETIME, listLocalRecords, writeLocalRecords } from './storage.js';
 
 export const MAX_BACKUP_BYTES = 150 * 1024 * 1024;
@@ -64,6 +65,11 @@ export async function importBackup(backup) {
     if (!Array.isArray(values) || values.length > 3000) throw new Error('备份记录格式不正确或数量过多');
     return [name, values];
   }));
+  for (const record of records.library) {
+    if (!record || typeof record.id !== 'string' || typeof record.name !== 'string' || record.name.length > 40 || !['style', 'snippet', 'profile'].includes(record.kind)) throw new Error('备份中的收藏格式不正确');
+    if (record.kind === 'snippet') record.html = sanitizeHtml(record.html);
+    if (record.kind === 'style' && (!ArticleSchema.shape.templateId.safeParse(record.templateId).success || typeof record.page !== 'string' || !record.styles || Object.values(record.styles).some(value => typeof value !== 'string'))) throw new Error('备份中的版式格式不正确');
+  }
   for (const name of ['drafts', 'history', 'versions']) {
     for (const record of records[name]) {
       const parsed = ArticleSchema.safeParse(record.article);

@@ -16,6 +16,7 @@ import { TemplateThumb } from "./TemplateThumb";
 const LayoutDesigner = React.lazy(() => import('./LayoutDesigner').then(module => ({ default: module.LayoutDesigner })));
 const TemplateLibrary = React.lazy(() => import('./TemplateLibrary').then(module => ({ default: module.TemplateLibrary })));
 const ArticleHistory = React.lazy(() => import('./ArticleHistory').then(module => ({ default: module.ArticleHistory })));
+const LocalLibrary = React.lazy(() => import('./LocalLibrary').then(module => ({ default: module.LocalLibrary })));
 const isImageBlock = block => block.type === "image" || block.type === "imageCard";
 
 export function EditPage({
@@ -52,6 +53,7 @@ export function EditPage({
   const [historyOpen, setHistoryOpen] = useState(false);
   const [savingHistory, setSavingHistory] = useState(false);
   const [library, setLibrary] = useState(false);
+  const [localLibrary, setLocalLibrary] = useState(false);
   const [libraryOriginal, setLibraryOriginal] = useState(selected);
   const [layoutTrial, setLayoutTrial] = useState(null);
   const [layoutReset, setLayoutReset] = useState(0);
@@ -396,6 +398,7 @@ export function EditPage({
             全部模板
             <ArrowRight size={15} />
           </button>
+          <button className="all-templates" disabled={canvasReadOnly || Boolean(aiEditor.busy)} onClick={() => setLocalLibrary(true)}>我的收藏<ArrowRight size={15}/></button>
           <div className="template-current"><span>当前</span><strong>{article.layoutDesign?.name || template.name}</strong></div>
           </div>
           <div className="side-panel-content ai-edit-slot" id="ai-edit-panel" role="tabpanel" aria-labelledby="ai-edit-tab" hidden={sideTab !== 'ai'}>
@@ -403,6 +406,7 @@ export function EditPage({
           </div>
         </aside>
       </div>
+      {localLibrary && <React.Suspense fallback={null}><LocalLibrary article={article} assets={assets} activeKey={activeKey} onApply={next => { resetLayoutTrial(); setArticle(next); setSelected(next.templateId); }} onClose={() => setLocalLibrary(false)} setToast={setToast}/></React.Suspense>}
       {library && <React.Suspense fallback={null}><TemplateLibrary
         article={article}
         template={template}

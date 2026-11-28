@@ -11,6 +11,7 @@ import { recommendTemplates } from "./recommender";
 import { aiRequestOptions, loadAIPreferences, saveAIPreferences, selectedAIIsReady } from "./ai-preferences.js";
 import { reconcileHtmlArticle } from "./document-model.js";
 import { remapStoredIds } from './backup.js';
+import { creationPreferences } from './local-presets.js';
 import {
   saveAsset,
   loadAssets,
@@ -27,6 +28,8 @@ import {
   pruneArticleHistory,
   localAssetReferences,
   saveArticleVersion,
+  readLocalRecord,
+  saveLocalRecord,
 } from "./storage";
 import { absoluteUrl, assetAvailable, downloadJson, postJson, requestJson, uploadAsset } from "./api.js";
 import { ConfirmDialog } from "./Modal.jsx";
@@ -38,7 +41,7 @@ const EditPage = React.lazy(() => import('./EditPage').then(module => ({ default
 const AdminPage = React.lazy(() => import('./AdminPage').then(module => ({ default: module.AdminPage })));
 const AIServiceSettings = React.lazy(() => import('./AIServiceSettings').then(module => ({ default: module.AIServiceSettings })));
 
-const blank = () => ({
+const blank = preferences => ({
   topic: "",
   text: "",
   mode: "create",
@@ -46,6 +49,7 @@ const blank = () => ({
   targetLength: 1000,
   files: [],
   images: [],
+  ...creationPreferences(preferences),
 });
 function parseDocumentBlocks(source, sourceBlocks) {
   const blocks = sourceBlocks.map((block) => structuredClone(block));
@@ -90,6 +94,8 @@ function WorkspaceApp() {
     setAiPreferences(preferences);
   };
   const [input, setInput] = useState(blank);
+  const creationDefaults = useRef(creationPreferences());
+  if (input) creationDefaults.current = creationPreferences(input);
   const [generationInput, setGenerationInput] = useState(null);
   const [article, storeArticle] = useState(null);
   const setArticle = React.useCallback(value => storeArticle(previous => reconcileHtmlArticle(previous, typeof value === "function" ? value(previous) : value)), []);
@@ -173,8 +179,8 @@ function WorkspaceApp() {
     return () => { active = false; };
   }, []);
   useEffect(() => {
-    Promise.all([listDrafts(), loadInputs(), loadWorkspaceSession(), loadAssets()])
-      .then(([records, storedInput, session, items]) => {
+    Promise.all([listDrafts(), loadInputs(), loadWorkspaceSession(), loadAssets(), readLocalRecord('preferences', 'creation')])
+      .then(([records, storedInput, session, items, preferences]) => {
         setAssets(new Map(items.map(asset => [asset.id, asset])));
         for (const asset of items) {
           if (!asset.cacheUrl && !asset.url) continue;
@@ -184,7 +190,7 @@ function WorkspaceApp() {
             }).catch(() => {});
         }
         setDrafts(records);
-        if (storedInput?.input) setInput({ ...blank(), ...storedInput.input });
+        setInput({ ...blank(preferences?.value), ...(storedInput?.input || {}) });
         const draft = session?.page === "edit" ? records.find(record => record.id === session.articleId) : null;
         if (draft) {
           setArticle(draft.article);
@@ -202,7 +208,7 @@ function WorkspaceApp() {
   useEffect(() => {
     if (!ready || page !== "create") return;
     inputTimer.current = setTimeout(() => {
-      saveInputs(input).catch(() => {
+      Promise.all([saveInputs(input), saveLocalRecord('preferences', { id: 'creation', value: creationPreferences(input) })]).catch(() => {
         setToast("浏览器空间不足，输入内容未能保存");
         setModal("storage-error");
       });
@@ -244,7 +250,7 @@ function WorkspaceApp() {
     setGenerationInput(next.generationInput || null);
     setSavedSnapshot(next.snapshot || null);
     setSelected(next.article.templateId);
-    setInput(blank());
+    setInput(blank(creationDefaults.current));
     setUploads([]);
     setEditorSession(value => value + 1);
     setPage("edit");
@@ -271,7 +277,7 @@ function WorkspaceApp() {
       summary: parsed.summary,
       blocks: parsed.blocks,
       templateId,
-      settings: {},
+      settings: { accountName: sourceInput.accountName || '', writingProfile: sourceInput.writingProfile },
       rawSourceHash,
       createdAt: resetSnapshot ? now : article.createdAt,
       updatedAt: now,
@@ -330,6 +336,7 @@ function WorkspaceApp() {
           materials: submittedInput.files.filter((f) => f.ok).map((f) => f.text).filter(Boolean),
           tone: submittedInput.tone,
           targetLength: submittedInput.targetLength,
+          writingProfile: submittedInput.writingProfile,
           assetIds: submittedInput.images.map((image) => image.id).filter(Boolean),
           ...aiRequest,
         }, {
@@ -340,7 +347,7 @@ function WorkspaceApp() {
         fallback: "生成失败",
       });
       try {
-        await enterEditor({ article: data.article, generationInput: submittedInput, snapshot: null });
+        await enterEditor({ article: { ...data.article, settings: { ...data.article.settings, accountName: submittedInput.accountName || '', writingProfile: submittedInput.writingProfile } }, generationInput: submittedInput, snapshot: null });
         const notes = [data.meta?.visionSkipped && "当前模型不支持识图，图片按上传顺序排入文中", lengthNotice(data.meta?.length)].filter(Boolean);
         if (notes.length) setToast(notes.join("；"));
       }
@@ -657,6 +664,7 @@ function WorkspaceApp() {
         materials: sourceInput.files.filter((f) => f.ok).map((f) => f.text).filter(Boolean),
         tone: article.settings?.tone || sourceInput.tone || "plain",
         targetLength: article.settings?.targetLength || sourceInput.targetLength || 1000,
+        writingProfile: article.settings?.writingProfile || sourceInput.writingProfile,
         assetIds: [...new Set(article.blocks.filter((block) => block.type === "image" || block.type === "imageCard").map((block) => block.assetId))],
         templateId: selected,
         ...aiRequest,
