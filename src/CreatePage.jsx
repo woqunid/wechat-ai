@@ -39,6 +39,7 @@ export function CreatePage({
   openDraft,
   removeDraft,
   openHistory,
+  onImported,
   input,
   setInput,
   loading,
@@ -147,6 +148,7 @@ export function CreatePage({
         </aside>
       </section>
       {historyOpen && <Suspense fallback={null}><ArticleHistory
+        onImported={onImported}
         drafts={drafts}
         onClose={() => setHistoryOpen(false)}
         onOpenDraft={async id => {

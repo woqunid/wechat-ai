@@ -8,7 +8,7 @@ const draftRecord = (draft, previous, now = Date.now()) => {
 };
 
 const openDb = () => new Promise((resolve, reject) => {
-  const request = indexedDB.open(DB, 6);
+  const request = indexedDB.open(DB, 7);
   request.onupgradeneeded = () => {
     const db = request.result;
     if (!db.objectStoreNames.contains('assets')) db.createObjectStore('assets', { keyPath: 'id' });
@@ -37,6 +37,13 @@ const openDb = () => new Promise((resolve, reject) => {
     if (!db.objectStoreNames.contains('history')) {
       const history = db.createObjectStore('history', { keyPath: 'id' });
       history.createIndex('expiresAt', 'expiresAt');
+    }
+    if (!db.objectStoreNames.contains('versions')) {
+      const versions = db.createObjectStore('versions', { keyPath: 'id' });
+      versions.createIndex('articleId', 'articleId');
+    }
+    for (const name of ['preferences', 'library']) {
+      if (!db.objectStoreNames.contains(name)) db.createObjectStore(name, { keyPath: 'id' });
     }
   };
   request.onsuccess = () => resolve(request.result);
@@ -173,6 +180,9 @@ export async function listArticleHistory() {
 }
 
 export async function saveArticleHistory(article, assets) {
+  const previous = await readLocalRecord('history', article.id);
+  if (previous) await saveArticleVersion(previous.article, new Map(previous.assets.map(asset => [asset.id, asset])), '上次保存');
+  await saveArticleVersion(article, assets, '手动保存');
   const savedAt = Date.now();
   const assetIds = new Set(article.blocks.filter(block => block.assetId).map(block => block.assetId));
   const record = {
@@ -186,14 +196,19 @@ export async function saveArticleHistory(article, assets) {
       return [metadata];
     }),
     savedAt,
-    expiresAt: savedAt + HISTORY_LIFETIME,
+    expiresAt: previous?.archivedAt ? null : savedAt + HISTORY_LIFETIME,
+    ...(previous?.archivedAt ? { archivedAt: previous.archivedAt } : {}),
+    ...(previous?.tags ? { tags: previous.tags } : {}),
   };
   await pruneArticleHistory(savedAt);
   await transact('history', 'put', record);
   return record;
 }
 
-export const deleteArticleHistory = id => transact('history', 'delete', { id });
+export async function deleteArticleHistory(id) {
+  const versions = await listArticleVersions(id);
+  await writeLocalRecords({ history: [], versions: [] }, { history: [id], versions: versions.map(record => record.id) });
+}
 
 const cachedAttachment = ({ previewUrl, images, ...attachment }) => ({
   ...attachment,
@@ -281,4 +296,119 @@ export async function loadAssets() {
 
 export async function deleteAsset(id) {
   await transact('assets', 'delete', { id });
+}
+
+export async function readLocalRecord(store, id) {
+  const db = await openDb();
+  try {
+    return await new Promise((resolve, reject) => {
+      const request = db.transaction(store).objectStore(store).get(id);
+      request.onsuccess = () => resolve(request.result);
+      request.onerror = () => reject(request.error);
+    });
+  } finally { db.close(); }
+}
+
+export async function listLocalRecords(store) {
+  const db = await openDb();
+  try {
+    return await new Promise((resolve, reject) => {
+      const request = db.transaction(store).objectStore(store).getAll();
+      request.onsuccess = () => resolve(request.result);
+      request.onerror = () => reject(request.error);
+    });
+  } finally { db.close(); }
+}
+
+export const saveLocalRecord = (store, value) => transact(store, 'put', value);
+export const deleteLocalRecord = (store, id) => transact(store, 'delete', { id });
+
+export async function writeLocalRecords(records, removed = {}) {
+  const db = await openDb();
+  try {
+    await new Promise((resolve, reject) => {
+      const transaction = db.transaction([...new Set([...Object.keys(records), ...Object.keys(removed)])], 'readwrite');
+      try {
+        for (const [name, values] of Object.entries(records)) for (const value of values) transaction.objectStore(name).put(value);
+        for (const [name, ids] of Object.entries(removed)) for (const id of ids) transaction.objectStore(name).delete(id);
+      } catch (error) { transaction.abort(); reject(error); }
+      transaction.oncomplete = resolve;
+      transaction.onerror = () => reject(transaction.error);
+      transaction.onabort = () => reject(transaction.error || new Error('本地保存失败，未写入任何内容'));
+    });
+  } finally { db.close(); }
+}
+
+export async function updateArticleHistory(id, { archived, tags }) {
+  const db = await openDb();
+  try {
+    await new Promise((resolve, reject) => {
+      const transaction = db.transaction('history', 'readwrite');
+      const store = transaction.objectStore('history');
+      const request = store.get(id);
+      request.onsuccess = () => {
+        const record = request.result;
+        if (!record) { transaction.abort(); return; }
+        if (archived === true) { record.archivedAt = Date.now(); record.expiresAt = null; }
+        if (archived === false) { delete record.archivedAt; record.expiresAt = Date.now() + HISTORY_LIFETIME; }
+        if (tags) record.tags = [...new Set(tags.map(value => String(value).trim()).filter(Boolean))].slice(0, 8).map(value => value.slice(0, 20));
+        store.put(record);
+      };
+      transaction.oncomplete = resolve;
+      transaction.onerror = () => reject(transaction.error);
+      transaction.onabort = () => reject(transaction.error || new Error('文章已被删除，请刷新历史记录'));
+    });
+  } finally { db.close(); }
+}
+
+const versionContent = ({ updatedAt, ...article }) => JSON.stringify(article);
+export const MAX_ARTICLE_VERSIONS = 30;
+
+export async function saveArticleVersion(article, assets = new Map(), label = '自动恢复点') {
+  const db = await openDb();
+  try {
+    await new Promise((resolve, reject) => {
+      const transaction = db.transaction('versions', 'readwrite');
+      const store = transaction.objectStore('versions');
+      const request = store.index('articleId').getAll(article.id);
+      request.onsuccess = () => {
+        const records = request.result.sort((a, b) => b.savedAt - a.savedAt);
+        if (records.some(record => versionContent(record.article) === versionContent(article))) return;
+        const referenced = new Set(article.blocks.map(block => block.assetId).filter(Boolean));
+        store.put({ id: `version_${crypto.randomUUID()}`, articleId: article.id, article, title: article.title || '未命名文章', savedAt: Date.now(), label,
+          assets: [...referenced].flatMap(id => {
+            const asset = assets.get(id);
+            if (!asset) return [];
+            const { blob, previewUrl, ...metadata } = asset;
+            return [metadata];
+          }),
+        });
+        for (const record of records.slice(MAX_ARTICLE_VERSIONS - 1)) store.delete(record.id);
+      };
+      transaction.oncomplete = resolve;
+      transaction.onerror = () => reject(transaction.error);
+      transaction.onabort = () => reject(transaction.error || new Error('恢复点保存失败'));
+    });
+  } finally { db.close(); }
+}
+
+export async function listArticleVersions(articleId) {
+  const records = await listLocalRecords('versions');
+  return records.filter(record => record.articleId === articleId).sort((a, b) => b.savedAt - a.savedAt);
+}
+
+export async function localAssetReferences() {
+  const stores = ['drafts', 'history', 'versions', 'inputs', 'aiEditAttachments', 'library'];
+  const records = await Promise.all(stores.map(listLocalRecords));
+  const ids = new Set();
+  const visit = value => {
+    if (!value || typeof value !== 'object' || value instanceof Blob) return;
+    for (const [key, item] of Object.entries(value)) {
+      if ((key === 'assetId' || key === 'id') && typeof item === 'string' && /^img_[\w-]+$/.test(item)) ids.add(item);
+      else if (key === 'imageAssetIds' && Array.isArray(item)) for (const id of item) ids.add(id);
+      else if (key !== 'blob') visit(item);
+    }
+  };
+  records.flat().forEach(visit);
+  return ids;
 }

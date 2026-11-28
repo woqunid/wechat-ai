@@ -21,6 +21,7 @@ const isImageBlock = block => block.type === "image" || block.type === "imageCar
 export function EditPage({
   onHistorySaved,
   onHistoryOpened,
+  onImported,
   copyFailure,
   savedSnapshot,
   onSnapshotSaved,
@@ -328,7 +329,7 @@ export function EditPage({
           </button>
         </div>
       </header>
-      {historyOpen && <React.Suspense fallback={null}><ArticleHistory onClose={() => setHistoryOpen(false)} onOpen={async record => { if (await onHistoryOpened(record)) setHistoryOpen(false); }} setToast={setToast}/></React.Suspense>}
+      {historyOpen && <React.Suspense fallback={null}><ArticleHistory onImported={onImported} onClose={() => setHistoryOpen(false)} onOpen={async record => { if (await onHistoryOpened(record)) setHistoryOpen(false); }} setToast={setToast}/></React.Suspense>}
       <div className={`edit-workspace${toolsOpen ? ' tools-open' : ''}`}>
         <main className="canvas-pane" ref={editorPane} onClickCapture={locateFromCanvas} onFocusCapture={locateFromCanvas}>
           <div className="canvas-toolbar">

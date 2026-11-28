@@ -1060,6 +1060,20 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-
 .article-history-row-actions > .text-link { white-space: nowrap; font-size: 12px; }
 .article-history-delete:hover:not(:disabled) { color: var(--rose); background: var(--rose-subtle); }
 .article-history-empty { display: flex; align-items: center; justify-content: center; gap: 12px; padding: 28px 0; color: var(--text-secondary); font-size: 12px; }
+.local-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin: 8px 0 12px; }
+.local-field { display: flex; flex-direction: column; gap: 6px; margin: 10px 0; color: var(--text-secondary); font-size: 12px; }
+.local-field input, .local-field textarea, .local-field select { width: 100%; padding: 9px 10px; border: 1px solid var(--border-subtle); border-radius: 5px; background: var(--bg-subtle); color: var(--text-main); font: inherit; }
+.local-field textarea { resize: vertical; min-height: 78px; }
+.local-check { display: flex; align-items: center; gap: 6px; margin: 8px 0 12px; font-size: 11px; color: var(--text-secondary); }
+.local-check input { width: auto; }
+.article-history-list li.article-history-entry { flex-wrap: wrap; gap: 10px; }
+.history-entry-details { flex-basis: 100%; min-width: 0; color: var(--text-secondary); font-size: 11px; }
+.history-entry-details summary { cursor: pointer; }
+.local-version { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 0; border-top: 1px solid var(--border-subtle); }
+.local-version span { min-width: 0; flex: 1; font-size: 11px; }
+.local-version small { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; margin-top: 5px; color: var(--text-tertiary); }
+.local-version button { flex-shrink: 0; }
+.local-hint { display: block; margin: 8px 0; color: var(--text-tertiary); font-size: 11px; line-height: 1.7; }
 
 [data-editor-key] {
   scroll-margin-block: 24px;

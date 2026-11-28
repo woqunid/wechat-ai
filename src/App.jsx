@@ -10,6 +10,7 @@ import { GENERATION_TIMEOUT_MS, lengthNotice } from "./creation.js";
 import { recommendTemplates } from "./recommender";
 import { aiRequestOptions, loadAIPreferences, saveAIPreferences, selectedAIIsReady } from "./ai-preferences.js";
 import { reconcileHtmlArticle } from "./document-model.js";
+import { remapStoredIds } from './backup.js';
 import {
   saveAsset,
   loadAssets,
@@ -24,6 +25,8 @@ import {
   listArticleHistory,
   saveArticleHistory,
   pruneArticleHistory,
+  localAssetReferences,
+  saveArticleVersion,
 } from "./storage";
 import { absoluteUrl, assetAvailable, downloadJson, postJson, requestJson, uploadAsset } from "./api.js";
 import { ConfirmDialog } from "./Modal.jsx";
@@ -101,6 +104,8 @@ function WorkspaceApp() {
   const [modal, setModal] = useState(null);
   const [serviceOpen, setServiceOpen] = useState(false);
   const requestAbort = useRef(null);
+  const latestAssets = useRef(assets);
+  latestAssets.current = assets;
   const [rawPending, setRawPending] = useState(null);
   const [copyFailure, setCopyFailure] = useState("general");
   const [canvasWidth, setCanvasWidth] = useState(375);
@@ -132,6 +137,21 @@ function WorkspaceApp() {
     setToast("本地保存失败，内容仍在当前页面，请检查浏览器存储空间");
     setModal("storage-error");
   };
+  const refreshLocal = async () => {
+    const [records, items] = await Promise.all([listDrafts(), loadAssets()]);
+    setDrafts(records);
+    setAssets(new Map(items.map(asset => [asset.id, asset])));
+  };
+  useEffect(() => {
+    if (page !== 'edit' || !article?.id) return;
+    const checkpoint = () => {
+      const current = latestArticle.current;
+      if (current) saveArticleVersion(current, latestAssets.current).catch(() => setToast('恢复点保存失败，请及时下载备份'));
+    };
+    checkpoint();
+    const timer = setInterval(checkpoint, 60_000);
+    return () => clearInterval(timer);
+  }, [page, article?.id]);
   useEffect(() => {
     const prune = () => {
       pruneArticleHistory().catch(() => setToast("历史记录清理失败"));
@@ -340,6 +360,7 @@ function WorkspaceApp() {
   };
   const cancelGeneration = () => requestAbort.current?.abort();
   const removeUnusedAssets = async (ids, removedInputs = []) => {
+    const referenced = await localAssetReferences();
     let history, records;
     try { [history, records] = await Promise.all([listArticleHistory(), listDrafts()]); } catch { return; }
     const protectedIds = new Set([
@@ -352,7 +373,7 @@ function WorkspaceApp() {
       ...input.images.map(image => image.id).filter(id => !removedInputs.includes(id)),
     ]);
     for (const id of ids) {
-      if (protectedIds.has(id)) continue;
+      if (protectedIds.has(id) || referenced.has(id)) continue;
       const token = assets.get(id)?.deleteToken;
       try { if (token) await fetch(`/api/assets/${encodeURIComponent(id)}`, { method: "DELETE", headers: { "X-Asset-Token": token } }); } catch {}
       await deleteAsset(id);
@@ -557,16 +578,29 @@ function WorkspaceApp() {
     finally { navigationLock.current = false; setNavigating(false); }
   };
   const openHistory = async record => {
-    if (record.expiresAt <= Date.now()) throw new Error("历史记录已过期");
+    if (typeof record.expiresAt === 'number' && record.expiresAt <= Date.now()) throw new Error("历史记录已过期");
     const sameArticle = page === "edit" && article?.id === record.id;
     const previous = sameArticle ? { article, generationInput, snapshot: savedSnapshot } : await loadDraft(record.id);
     const content = ({ updatedAt, ...value }) => JSON.stringify(value);
     if (previous && content(previous.article) !== content(record.article) && !window.confirm("这篇文章在保存历史之后还有修改，打开历史版本会覆盖这些修改，是否继续？")) return false;
+    if (previous) await saveArticleVersion(previous.article, assets, '恢复前自动保存');
     const restoredAssets = new Map(assets);
-    for (const asset of record.assets) {
+    const mapping = new Map();
+    let missing = 0;
+    for (const asset of record.assets || []) {
       const local = assets.get(asset.id);
       let broken = Date.parse(asset.expiresAt) <= Date.now();
-      try { broken = !(await assetAvailable(asset.cacheUrl || asset.url)); } catch {}
+      try { broken = !(asset.cacheUrl || asset.url) || !(await assetAvailable(asset.cacheUrl || asset.url)); } catch { broken = true; }
+      if (broken && local?.blob) {
+        try {
+          const uploaded = await uploadAsset(local.blob, { filename: local.filename || 'image.png' });
+          const restored = { ...uploaded, blob: local.blob, previewUrl: local.previewUrl };
+          await saveAsset(restored, local.blob);
+          restoredAssets.set(restored.id, restored);
+          mapping.set(asset.id, restored.id);
+          continue;
+        } catch { missing++; }
+      }
       const restored = broken
         ? { ...asset, url: undefined, cacheUrl: undefined, pasteStatus: "broken", ...(local?.blob ? { blob: local.blob, previewUrl: local.previewUrl } : {}) }
         : { ...asset, previewUrl: local?.previewUrl || asset.cacheUrl || asset.url, ...(local?.blob ? { blob: local.blob } : {}) };
@@ -578,7 +612,8 @@ function WorkspaceApp() {
       clearTimeout(draftTimer.current);
       await persistDraft({ article, generationInput, snapshot: savedSnapshot });
     }
-    await enterEditor({ article: structuredClone(record.article), generationInput: previous?.generationInput || null, snapshot: previous?.snapshot || null });
+    await enterEditor({ article: remapStoredIds(structuredClone(record.article), mapping), generationInput: previous?.generationInput ? remapStoredIds(previous.generationInput, mapping) : null, snapshot: previous?.snapshot || null });
+    if (missing) setToast(`${missing} 张图片暂未恢复，原图仍保存在本地，可稍后在编辑页续期`);
     return true;
   };
   const confirmRaw = async () => {
@@ -649,6 +684,7 @@ function WorkspaceApp() {
           openDraft={openDraft}
           removeDraft={removeDraft}
           openHistory={openHistory}
+          onImported={refreshLocal}
           cancelGeneration={cancelGeneration}
           generate={generate}
           addFiles={addFiles}
@@ -666,6 +702,7 @@ function WorkspaceApp() {
           key={editorSession}
           onHistorySaved={() => saveArticleHistory(article, assets)}
           onHistoryOpened={openHistory}
+          onImported={refreshLocal}
           savedSnapshot={savedSnapshot}
           onSnapshotSaved={saveArticleSnapshot}
           onSnapshotCleared={() => setSavedSnapshot(null)}
