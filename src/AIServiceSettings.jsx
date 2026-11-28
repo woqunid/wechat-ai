@@ -11,6 +11,7 @@ export function AIServiceSettings({ open, onClose, platformStatus, preferences, 
   const [busy, setBusy] = useState("");
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
+  const [rememberKey, setRememberKey] = useState(false);
   const provider = preferences.provider;
   const personalConfig = preferences.personalConfig;
 
@@ -20,6 +21,7 @@ export function AIServiceSettings({ open, onClose, platformStatus, preferences, 
     setApiKey(personalConfig?.apiKey || "");
     setModels(personalConfig?.models || []);
     setModel(personalConfig?.model || "");
+    setRememberKey(preferences.rememberKey === true);
     setError("");
     setNotice("");
   }, [open]);
@@ -57,7 +59,7 @@ export function AIServiceSettings({ open, onClose, platformStatus, preferences, 
     setError("");
     setNotice("");
     try {
-      const data = await postJson("/api/config/models", { baseUrl, apiKey }, { fallback: "AI 服务请求失败" });
+      const data = await postJson("/api/config/models", { baseUrl, apiKey, refresh: true }, { fallback: "AI 服务请求失败" });
       setBaseUrl(data.baseUrl);
       setModels(data.models);
       setModel(current => data.models.includes(current) ? current : data.models[0]);
@@ -74,10 +76,11 @@ export function AIServiceSettings({ open, onClose, platformStatus, preferences, 
     const next = {
       provider: "personal",
       personalConfig: { baseUrl: baseUrl.trim(), apiKey: apiKey.trim(), model, models },
+      rememberKey,
     };
     try {
       onPreferencesChange(next);
-      setNotice("个人配置已保存在本机浏览器");
+      setNotice(rememberKey ? "个人配置已保存在此浏览器" : "个人配置已保存，关闭此标签页后清除密钥");
     } catch (cause) {
       setError(cause.message || "无法保存到本机浏览器");
     }
@@ -89,6 +92,7 @@ export function AIServiceSettings({ open, onClose, platformStatus, preferences, 
       setApiKey("");
       setModels([]);
       setModel("");
+      setRememberKey(false);
       setNotice("个人配置已删除");
       setError("");
     } catch (cause) {
@@ -120,7 +124,7 @@ export function AIServiceSettings({ open, onClose, platformStatus, preferences, 
           </div>
         ) : (
           <>
-            <p className="ai-settings-intro personal-ai-note">配置仅保存在此浏览器；请求由本服务转发。</p>
+            <p className="ai-settings-intro personal-ai-note">密钥默认仅在此标签页保留；请求由本服务转发。</p>
             <label className="ai-settings-field">
               <span>接口地址</span>
               <input value={baseUrl} onChange={event => updateBaseUrl(event.target.value)} placeholder="https://api.example.com/v1" autoComplete="url" spellCheck="false" />
@@ -128,6 +132,10 @@ export function AIServiceSettings({ open, onClose, platformStatus, preferences, 
             <label className="ai-settings-field">
               <span><KeyRound size={13} /> API Key</span>
               <input type="password" value={apiKey} onChange={event => updateApiKey(event.target.value)} placeholder="输入个人服务密钥" autoComplete="new-password" />
+            </label>
+            <label className="ai-remember-key">
+              <input type="checkbox" checked={rememberKey} onChange={event => setRememberKey(event.target.checked)} />
+              记住密钥，下次打开时继续使用
             </label>
             <div className="ai-settings-field">
               <label htmlFor="ai-model-select">模型</label>
@@ -140,7 +148,7 @@ export function AIServiceSettings({ open, onClose, platformStatus, preferences, 
                   {busy === "models" ? <LoaderCircle className="spin" size={15} /> : <RefreshCw size={15} />}
                 </button>
               </div>
-              <small className="ai-field-hint">支持 OpenAI 兼容接口；仅支持 HTTPS 公网地址。</small>
+              <small className="ai-field-hint">支持 OpenAI 兼容接口；公网地址使用 HTTPS，本地服务支持 HTTP。</small>
             </div>
           </>
         )}

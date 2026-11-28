@@ -1,4 +1,13 @@
+import crypto from 'node:crypto';
+import { BlockList, isIP } from 'node:net';
+import { TTLCache } from './cache.js';
+
 const fail = (code, message, status = 400) => Object.assign(new Error(message), { code, status });
+const MODEL_CACHE_TTL = 5 * 60_000;
+const modelLists = new TTLCache({ ttlMs: MODEL_CACHE_TTL, maxEntries: 64 });
+const localNetworks = new BlockList();
+for (const [address, prefix] of [['127.0.0.0', 8], ['10.0.0.0', 8], ['172.16.0.0', 12], ['192.168.0.0', 16], ['169.254.0.0', 16]]) localNetworks.addSubnet(address, prefix, 'ipv4');
+for (const [address, prefix] of [['::1', 128], ['fc00::', 7], ['fe80::', 10]]) localNetworks.addSubnet(address, prefix, 'ipv6');
 let discoveredEnvironmentConfig = null;
 
 export function normalizeBaseUrl(value) {
@@ -15,7 +24,7 @@ export function normalizeBaseUrl(value) {
 export function getAIConfig() {
   const baseUrl = process.env.AI_BASE_URL ? normalizeBaseUrl(process.env.AI_BASE_URL) : '';
   const apiKey = process.env.AI_API_KEY || '';
-  const discovered = discoveredEnvironmentConfig?.baseUrl === baseUrl && discoveredEnvironmentConfig?.apiKey === apiKey
+  const discovered = discoveredEnvironmentConfig?.baseUrl === baseUrl && discoveredEnvironmentConfig?.apiKey === apiKey && discoveredEnvironmentConfig.expiresAt > Date.now()
     ? discoveredEnvironmentConfig
     : null;
   return {
@@ -30,9 +39,8 @@ export function getAIConfig() {
 export async function resolveAIConfig() {
   const config = getAIConfig();
   if (!config.baseUrl || !config.apiKey || config.model) return config;
-  if (discoveredEnvironmentConfig?.baseUrl === config.baseUrl && discoveredEnvironmentConfig?.apiKey === config.apiKey) return { ...config, ...discoveredEnvironmentConfig };
   const models = await fetchModels(config);
-  discoveredEnvironmentConfig = { baseUrl: config.baseUrl, apiKey: config.apiKey, model: models[0], models, source: 'environment' };
+  discoveredEnvironmentConfig = { baseUrl: config.baseUrl, apiKey: config.apiKey, model: models[0], models, source: 'environment', expiresAt: Date.now() + MODEL_CACHE_TTL };
   return { ...config, ...discoveredEnvironmentConfig };
 }
 
@@ -75,13 +83,35 @@ export function safeAIStatus(fallbackMessage = 'AI 服务配置无效') {
 
 export function resolveCredentials(body) {
   const baseUrl = normalizeBaseUrl(body?.baseUrl);
+  const url = new URL(baseUrl);
+  const host = url.hostname.replace(/^\[|\]$/g, '');
+  const family = isIP(host);
+  const local = family ? localNetworks.check(host, family === 4 ? 'ipv4' : 'ipv6') : !host.includes('.') || /\.(?:localhost|local|lan|home\.arpa)$/.test(host);
+  if (url.protocol === 'http:' && !local) throw fail('INSECURE_AI_URL', '公网 AI 接口请使用 HTTPS，避免密钥明文传输；本地和局域网服务可使用 HTTP');
   if (body.apiKey !== undefined && typeof body.apiKey !== 'string') throw fail('INVALID_AI_KEY', 'API Key 格式无效');
   const apiKey = body.apiKey?.trim() || '';
   if (!apiKey || apiKey.length > 4096 || /\s/.test(apiKey)) throw fail('INVALID_AI_KEY', '请输入有效的 API Key；更换 URL 后需要重新填写');
   return { baseUrl, apiKey };
 }
 
-export async function fetchModels(config) {
+export async function fetchModels(config, { refresh = false } = {}) {
+  const key = `${config.baseUrl}\0${crypto.createHash('sha256').update(config.apiKey).digest('hex')}`;
+  const cached = modelLists.get(key);
+  if (cached && (!refresh || cached.pending)) return cached.promise;
+  const entry = { pending: true };
+  entry.promise = requestModels(config).then(models => {
+    entry.pending = false;
+    return models;
+  }, error => {
+    entry.pending = false;
+    modelLists.set(key, entry, 3000);
+    throw error;
+  });
+  modelLists.set(key, entry);
+  return entry.promise;
+}
+
+async function requestModels(config) {
   let response;
   try {
     response = await fetch(`${config.baseUrl}/models`, {

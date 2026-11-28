@@ -8,7 +8,6 @@ import { checkRawConsistency, parseRaw } from "./rawparser";
 import { uid } from "./core";
 import { GENERATION_TIMEOUT_MS, lengthNotice } from "./creation.js";
 import { recommendTemplates } from "./recommender";
-import { AIServiceSettings } from "./AIServiceSettings";
 import { aiRequestOptions, loadAIPreferences, saveAIPreferences, selectedAIIsReady } from "./ai-preferences.js";
 import { reconcileHtmlArticle } from "./document-model.js";
 import {
@@ -26,13 +25,15 @@ import {
   saveArticleHistory,
   pruneArticleHistory,
 } from "./storage";
-import { AdminPage } from "./AdminPage";
 import { absoluteUrl, assetAvailable, downloadJson, postJson, requestJson, uploadAsset } from "./api.js";
 import { ConfirmDialog } from "./Modal.jsx";
 import { Toast } from "./Toast";
 import { CreatePage } from "./CreatePage";
-import { EditPage } from "./EditPage";
 import "./styles.css";
+
+const EditPage = React.lazy(() => import('./EditPage').then(module => ({ default: module.EditPage })));
+const AdminPage = React.lazy(() => import('./AdminPage').then(module => ({ default: module.AdminPage })));
+const AIServiceSettings = React.lazy(() => import('./AIServiceSettings').then(module => ({ default: module.AIServiceSettings })));
 
 const blank = () => ({
   topic: "",
@@ -661,7 +662,7 @@ function WorkspaceApp() {
           setToast={setToast}
         />
       ) : (
-        <EditPage
+        <React.Suspense fallback={<main className="workspace-loading" role="status">正在打开文章…</main>}><EditPage
           key={editorSession}
           onHistorySaved={() => saveArticleHistory(article, assets)}
           onHistoryOpened={openHistory}
@@ -691,7 +692,7 @@ function WorkspaceApp() {
           aiConfigured={aiConfigured}
           aiRequest={aiRequest}
           openService={openService}
-        />
+        /></React.Suspense>
       )}
       {modal === "raw-mismatch" && <ConfirmDialog eyebrow="原文校对" title="原文解析需要确认" onClose={closeModal} cancelLabel="返回修改" confirmLabel="仍然继续" confirmDisabled={navigating} onConfirm={confirmRaw}>
         <p>
@@ -708,13 +709,13 @@ function WorkspaceApp() {
       }}>
         <p>当前内容仍在本页，可导出一份 JSON 草稿后清理浏览器空间。</p>
       </ConfirmDialog>}
-      <AIServiceSettings
+      {serviceOpen && <React.Suspense fallback={null}><AIServiceSettings
         open={serviceOpen}
         onClose={() => setServiceOpen(false)}
         platformStatus={platformStatus}
         preferences={aiPreferences}
         onPreferencesChange={updateAIPreferences}
-      />
+      /></React.Suspense>}
       {toast && <Toast message={toast} onClose={() => setToast("")} />}
     </>
   );
@@ -724,4 +725,4 @@ function App() {
   return window.location.pathname.replace(/\/+$/, '') === '/baolongadmin' ? <AdminPage /> : <WorkspaceApp />;
 }
 
-createRoot(document.getElementById("root")).render(<App />);
+createRoot(document.getElementById("root")).render(<React.Suspense fallback={<main className="workspace-loading" role="status">正在打开工作台…</main>}><App /></React.Suspense>);

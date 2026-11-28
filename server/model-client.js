@@ -1,9 +1,10 @@
 import crypto from 'node:crypto';
+import { TTLCache } from './cache.js';
 import { resolveRequestAIConfig } from './ai-config.js';
 import { normalizeUsage, usageMeta } from './ai-usage.js';
 import { sendError } from './http.js';
 
-const resolvedApiStyles = new Map();
+const resolvedApiStyles = new TTLCache({ ttlMs: 30 * 60_000, maxEntries: 256 });
 const modelResult = data => ({ text: data.output_text || data.choices?.[0]?.message?.content || data.output?.flatMap(item => item.content || []).find(item => item.type === 'output_text')?.text || '', usage: normalizeUsage(data.usage) });
 export const parseModelJson = text => JSON.parse(text.trim().replace(/^```(?:json)?\s*\n([\s\S]*?)\n?```$/, '$1'));
 

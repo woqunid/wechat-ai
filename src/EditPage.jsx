@@ -8,14 +8,14 @@ import { AIEditPanel, useAIEdit } from "./AIEditPanel";
 import { ImageLinkInput } from "./ImageLinkInput";
 import { clearArticleStyles, layoutSignature } from "./layout-design.js";
 import { saveAsset } from "./storage";
-import { ArticleHistory } from "./ArticleHistory";
 import { absoluteUrl, uploadAsset } from "./api.js";
 import { imageExpiry } from "./image-expiry.js";
 import { ConfirmDialog, Modal } from "./Modal.jsx";
 import { TemplateThumb } from "./TemplateThumb";
-import { TemplateLibrary } from "./TemplateLibrary";
 
 const LayoutDesigner = React.lazy(() => import('./LayoutDesigner').then(module => ({ default: module.LayoutDesigner })));
+const TemplateLibrary = React.lazy(() => import('./TemplateLibrary').then(module => ({ default: module.TemplateLibrary })));
+const ArticleHistory = React.lazy(() => import('./ArticleHistory').then(module => ({ default: module.ArticleHistory })));
 const isImageBlock = block => block.type === "image" || block.type === "imageCard";
 
 export function EditPage({
@@ -328,7 +328,7 @@ export function EditPage({
           </button>
         </div>
       </header>
-      {historyOpen && <ArticleHistory onClose={() => setHistoryOpen(false)} onOpen={async record => { if (await onHistoryOpened(record)) setHistoryOpen(false); }} setToast={setToast}/>}
+      {historyOpen && <React.Suspense fallback={null}><ArticleHistory onClose={() => setHistoryOpen(false)} onOpen={async record => { if (await onHistoryOpened(record)) setHistoryOpen(false); }} setToast={setToast}/></React.Suspense>}
       <div className={`edit-workspace${toolsOpen ? ' tools-open' : ''}`}>
         <main className="canvas-pane" ref={editorPane} onClickCapture={locateFromCanvas} onFocusCapture={locateFromCanvas}>
           <div className="canvas-toolbar">
@@ -402,7 +402,7 @@ export function EditPage({
           </div>
         </aside>
       </div>
-      {library && <TemplateLibrary
+      {library && <React.Suspense fallback={null}><TemplateLibrary
         article={article}
         template={template}
         assets={assets}
@@ -414,7 +414,7 @@ export function EditPage({
           setArticle(a => ({ ...a, templateId: selected, layoutDesign: undefined, html: undefined, updatedAt: new Date().toISOString() }));
           setLibrary(false);
         }}
-      />}
+      /></React.Suspense>}
       {modal === "gallery" && <Modal onClose={closeModal}>
         <h2>{replaceBlockId ? "替换图片" : "插入图片"}</h2>
         <div className="image-source-tabs" role="tablist" aria-label="图片来源">

@@ -23,7 +23,7 @@ test('HTML 自动修改接口：选区、全文、主动定位、多轮延续与
     const originalFetch = globalThis.fetch;
     const attempts = new Map();
     globalThis.fetch = async (url, options) => {
-      if (!String(url).startsWith('http://html-test.invalid/')) return originalFetch(url, options);
+      if (!String(url).startsWith('https://html-test.invalid/')) return originalFetch(url, options);
       const body = JSON.parse(options.body);
       const input = JSON.parse(body.input ? body.input[1].content[0].text : body.messages[1].content);
       const prompt = input.prompt || input.designPrompt || input.topic || '';
@@ -105,7 +105,7 @@ test('HTML 自动修改接口：选区、全文、主动定位、多轮延续与
     };
     await import(${JSON.stringify(pathToFileURL(path.join(root, 'server/index.js')).href)});
   `);
-  const child = spawn(process.execPath, [bootstrap], { cwd: root, env: { ...process.env, PORT: String(port), AI_BASE_URL: 'http://html-test.invalid/v1', AI_API_KEY: 'test-only', AI_MODEL: 'fixture', AI_API_STYLE: 'auto', AI_TIMEOUT_MS: '2000', RATE_EDIT_PER_MIN: '100', RATE_GENERATE_PER_MIN: '100', ASSET_DIR: path.join(directory, 'assets') }, stdio: ['ignore', 'pipe', 'pipe'] });
+  const child = spawn(process.execPath, [bootstrap], { cwd: root, env: { ...process.env, PORT: String(port), AI_BASE_URL: 'https://html-test.invalid/v1', AI_API_KEY: 'test-only', AI_MODEL: 'fixture', AI_API_STYLE: 'auto', AI_TIMEOUT_MS: '2000', RATE_EDIT_PER_MIN: '100', RATE_GENERATE_PER_MIN: '100', ASSET_DIR: path.join(directory, 'assets') }, stdio: ['ignore', 'pipe', 'pipe'] });
   try {
     await new Promise((resolve, reject) => {
       const timer = setTimeout(() => reject(new Error('Test API did not start')), 8000);
@@ -197,7 +197,7 @@ test('HTML 自动修改接口：选区、全文、主动定位、多轮延续与
       return { data, events };
     };
     for (const prompt of ['stream-responses', 'stream-chat']) {
-      const { data, events } = await stream(prompt, { aiProvider: 'personal', aiConfig: { baseUrl: 'http://html-test.invalid/v1', apiKey: 'test-only', model: prompt } });
+      const { data, events } = await stream(prompt, { aiProvider: 'personal', aiConfig: { baseUrl: 'https://html-test.invalid/v1', apiKey: 'test-only', model: prompt } });
       assert.equal(data.message, '流式“说明”\n第二行');
       assert.deepEqual([data.meta.usage.inputTokens, data.meta.usage.outputTokens], [10, 5]);
       assert.ok(events.length >= 1 && events.every(event => event.type === 'progress' && event.chars > 0));
@@ -221,7 +221,7 @@ test('HTML 自动修改接口：选区、全文、主动定位、多轮延续与
         if (/^\d+$/.test(scenario)) assert.match(error.message, new RegExp(`HTTP ${scenario}`));
       }
     }
-    const aiConfig = { baseUrl: 'http://html-test.invalid/v1', apiKey: 'test-only', model: 'chat-only' };
+    const aiConfig = { baseUrl: 'https://html-test.invalid/v1', apiKey: 'test-only', model: 'chat-only' };
     for (let attempt = 0; attempt < 2; attempt++) {
       const result = await request('chat-fallback', { aiProvider: 'personal', aiConfig });
       assert.equal(result.status, 200);

@@ -1,3 +1,5 @@
+import { TTLCache } from './cache.js';
+
 export const sendError = (res, status, code, message) => res.status(status).json({ error: { code, message } });
 // 首个进度事件前发出 200；之后 res.status().json() 改写为 done 事件，业务代码沿用同一套响应写法。
 export const streamNdjson = res => {
@@ -28,7 +30,7 @@ export const isAllowedOrigin = req => {
 
 export const requireOrigin = (message = '当前页面来源未被服务端允许') => (req, res, next) => isAllowedOrigin(req) ? next() : sendError(res, 403, 'ORIGIN_NOT_ALLOWED', message);
 
-const oneMinute = new Map();
+const oneMinute = new TTLCache({ ttlMs: 60_000, maxEntries: 10_000 });
 export function rateLimit(defaultLimit, setting) {
   return (req, res, next) => {
     const limit = Number(process.env[setting] || defaultLimit);
@@ -40,7 +42,7 @@ export function rateLimit(defaultLimit, setting) {
       res.setHeader('Retry-After', String(Math.max(1, Math.ceil((60_000 - (now - state.start)) / 1000))));
       return sendError(res, 429, 'RATE_LIMITED', '请求过于频繁，请稍后再试');
     }
-    oneMinute.set(key, state);
+    oneMinute.set(key, state, Math.max(1, 60_000 - (now - state.start)));
     next();
   };
 }

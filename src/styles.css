@@ -1949,6 +1949,17 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-
   gap: 8px;
 }
 
+.ai-remember-key {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin: 0 0 15px;
+  color: var(--text-secondary);
+  font-size: 11px;
+}
+
+.ai-remember-key input { width: 14px; height: 14px; accent-color: var(--primary); }
+
 .model-select-row select {
   flex: 1;
 }

@@ -15,7 +15,7 @@ import { generationInstructions, inspectDraft, preferDraft, protectedFragments }
 import { recommendTemplates } from '../src/recommender.js';
 import { fetchModels, getAIConfig, getAIStatus, resolveAIConfig, resolveCredentials, safeAIStatus } from './ai-config.js';
 import { fetchRemoteImage, MAX_IMAGE_BYTES } from './remote-image.js';
-import { assetTokens, cleanupExpiredAssets, findImageFiles, imageDateDirectory, imageLifetime } from './image-storage.js';
+import { assetTokens, cleanupExpiredAssets, deleteImageFiles, findImageFiles, imageDateDirectory, imageLifetime, registerImageFile } from './image-storage.js';
 import { clearArticleStyles, layoutSource, LAYOUT_TIMEOUT_MS, validateLayoutDesign } from '../src/layout-design.js';
 import { renderArticle } from '../src/renderer.js';
 import { layoutInstructions } from './layout-rules.js';
@@ -28,6 +28,7 @@ import { allowedOrigins, concurrentGenerationLimit, configError, rateLimit, requ
 import { blocksFromDocxHtml, decodeText, isDocx, isPdf, MAX_EDIT_IMAGE_BYTES, MAX_EDIT_IMAGES, parsePdfAttachment, parsePdfText, waitFor } from './documents.js';
 import { isUnsupportedVisionRequest, parseModelJson, runModelTask, partialMessage } from './model-client.js';
 import { registerAdminRoutes } from './admin-routes.js';
+import { registerStaticAssets } from './static-assets.js';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 dotenv.config({ path: path.join(root, '.env') });
@@ -62,10 +63,10 @@ app.use((req, res, next) => {
 app.use('/uploads', express.static(uploadDir, { fallthrough: false, maxAge: '1h' }));
 
 const publicAssetUrl = filename => `${String(process.env.PUBLIC_BASE_URL || '').trim().replace(/\/$/, '')}/uploads/${filename}`;
-const imageAssetExists = id => findImageFiles(uploadDir, id).length > 0;
+const imageAssetExists = async id => (await findImageFiles(uploadDir, id)).length > 0;
 const attachmentName = file => path.basename(file.originalname).slice(0, 240);
 const visionImage = async (assetId, label) => {
-  const filename = findImageFiles(uploadDir, assetId)[0];
+  const filename = (await findImageFiles(uploadDir, assetId))[0];
   if (!filename) return null;
   try {
     const buffer = await sharp(path.join(uploadDir, filename)).resize({ width: 1280, height: 1280, fit: 'inside', withoutEnlargement: true }).jpeg({ quality: 82 }).toBuffer();
@@ -89,7 +90,7 @@ app.get('/api/config/status', async (req, res) => {
 app.post('/api/config/models', rateLimit(20, 'RATE_CONFIG_PER_MIN'), requireOrigin('当前页面来源未被服务端允许，请配置 ALLOWED_ORIGIN 或检查反向代理来源信息'), async (req, res) => {
   try {
     const credentials = resolveCredentials(req.body);
-    const models = await fetchModels(credentials);
+    const models = await fetchModels(credentials, { refresh: req.body?.refresh === true });
     res.json({ baseUrl: credentials.baseUrl, models });
   } catch (error) { configError(res, error); }
 });
@@ -209,6 +210,7 @@ async function cacheImage(buffer, sourceUrl) {
   const relativePath = `${directory}/${filename}`;
   await fs.promises.mkdir(path.join(uploadDir, directory), { recursive: true });
   await fs.promises.writeFile(path.join(uploadDir, relativePath), normalized.data);
+  await registerImageFile(uploadDir, relativePath);
   const cacheUrl = `/uploads/${relativePath}`;
   const publicUrl = publicAssetUrl(relativePath);
   return { id, filename, mime: format.mime, width: normalized.info.width, height: normalized.info.height, bytes: normalized.info.size, cacheUrl, url: sourceUrl && !/^https:\/\//i.test(publicUrl) ? sourceUrl : publicUrl, ...(sourceUrl ? { sourceUrl } : {}), expiresAt: new Date(uploadedAt + imageLifetime()).toISOString(), pasteStatus: 'needs-manual', deleteToken: deleteTokens.sign(id) };
@@ -240,13 +242,11 @@ app.post('/api/assets', rateLimit(60, 'RATE_ASSETS_PER_MIN'), upload.single('fil
   }
 });
 
-app.delete('/api/assets/:id', rateLimit(120, 'RATE_ASSET_DELETE_PER_MIN'), requireOrigin(), (req, res) => {
+app.delete('/api/assets/:id', rateLimit(120, 'RATE_ASSET_DELETE_PER_MIN'), requireOrigin(), async (req, res) => {
   const id = req.params.id;
   if (!/^[a-zA-Z0-9_-]{1,80}$/.test(id)) return sendError(res, 400, 'INVALID_ID', '资源编号无效');
   if (!deleteTokens.verify(id, req.get('x-asset-token'))) return sendError(res, 403, 'ASSET_TOKEN_INVALID', '无权删除此图片');
-  const matches = findImageFiles(uploadDir, id);
-  if (!matches.length) return sendError(res, 404, 'NOT_FOUND', '图片资源不存在');
-  for (const name of matches) fs.rmSync(path.join(uploadDir, name), { force: true });
+  if (!await deleteImageFiles(uploadDir, id)) return sendError(res, 404, 'NOT_FOUND', '图片资源不存在');
   res.status(204).end();
 });
 
@@ -262,7 +262,7 @@ app.post('/api/articles/generate', rateLimit(10, 'RATE_GENERATE_PER_MIN'), concu
   if (mode === 'polish' && !source.trim()) return sendError(res, 400, 'INPUT_EMPTY', '请先添加正文或文档素材');
   if (mode === 'create' && !topic.trim() && !source.trim()) return sendError(res, 400, 'INPUT_EMPTY', '请输入主题或上传/粘贴素材');
   if (mode === 'create' && !source.trim() && topic.trim().length < 5) return sendError(res, 400, 'TOPIC_TOO_SHORT', '主题至少 5 个字符');
-  if (new Set(assetIds).size !== assetIds.length || assetIds.some(id => !imageAssetExists(id))) return sendError(res, 400, 'INVALID_ASSET', '部分图片已失效，请重新上传');
+  if (new Set(assetIds).size !== assetIds.length || (await Promise.all(assetIds.map(imageAssetExists))).some(exists => !exists)) return sendError(res, 400, 'INVALID_ASSET', '部分图片已失效，请重新上传');
   const title = (topic.trim() || source.trim().split(/\n/)[0] || '未命名文章').slice(0, 64);
   const startedAt = Date.now();
   const templateContentGuide = template ? { preferredBlocks: template.fit.preferredBlocks, headingLevels: [1, 2], missingContent: 'omit', priority: 'below-writing-rules' } : undefined;
@@ -341,7 +341,7 @@ app.post('/api/articles/edit', rateLimit(20, 'RATE_EDIT_PER_MIN'), concurrentGen
   if (new Set(article.blocks.map(block => block.id)).size !== article.blocks.length) return sendError(res, 400, 'INVALID_CONTENT_REFS', '文章内容编号重复，请恢复草稿后重试');
   const assetIds = [...new Set(article.blocks.filter(isImageBlock).map(block => block.assetId))];
   const dimensions = assetIds => Promise.all(assetIds.map(async assetId => {
-    const filename = findImageFiles(uploadDir, assetId)[0];
+    const filename = (await findImageFiles(uploadDir, assetId))[0];
     try {
       const metadata = filename && await sharp(path.join(uploadDir, filename)).metadata();
       return { assetId, width: metadata?.width || null, height: metadata?.height || null };
@@ -354,7 +354,7 @@ app.post('/api/articles/edit', rateLimit(20, 'RATE_EDIT_PER_MIN'), concurrentGen
   const imageInputs = [];
   let imageInputBytes = 0;
   for (const [index, imageAssetId] of imageAssetIds.entries()) {
-    const filename = findImageFiles(uploadDir, imageAssetId)[0];
+    const filename = (await findImageFiles(uploadDir, imageAssetId))[0];
     if (!filename) return sendError(res, 400, 'ATTACHMENT_EXPIRED', '附件图片缓存已过期，请重新上传');
     const buffer = await fs.promises.readFile(path.join(uploadDir, filename));
     imageInputBytes += buffer.length;
@@ -413,7 +413,7 @@ app.post('/api/articles/edit', rateLimit(20, 'RATE_EDIT_PER_MIN'), concurrentGen
   });
 });
 
-app.use(express.static(path.join(root, 'dist')));
+registerStaticAssets(app, path.join(root, 'dist'));
 app.use((error, req, res, next) => {
   if (res.headersSent) return next(error);
   const tooLarge = error instanceof multer.MulterError && error.code === 'LIMIT_FILE_SIZE';
@@ -424,11 +424,12 @@ app.use((error, req, res, next) => {
   sendError(res, status, code, message);
 });
 app.use((req, res) => {
-  if (req.method === 'GET' && fs.existsSync(path.join(root, 'dist', 'index.html'))) return res.sendFile(path.join(root, 'dist', 'index.html'));
+  if (req.method === 'GET' && fs.existsSync(path.join(root, 'dist', 'index.html'))) return res.set('Cache-Control', 'no-cache').sendFile(path.join(root, 'dist', 'index.html'));
   sendError(res, 404, 'NOT_FOUND', '接口不存在');
 });
 
-cleanupExpiredAssets(uploadDir);
-setInterval(() => cleanupExpiredAssets(uploadDir), 24 * 60 * 60 * 1000).unref();
+const cleanImages = () => cleanupExpiredAssets(uploadDir).catch(() => console.error('Unable to clean expired images'));
+cleanImages();
+setInterval(cleanImages, 24 * 60 * 60 * 1000).unref();
 const port = Number(process.env.PORT || 8787);
 app.listen(port, () => console.log(`wechat-ai server listening on ${port}`));

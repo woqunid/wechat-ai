@@ -61,7 +61,7 @@ export function registerAdminRoutes(app, { envPath }) {
   app.post('/api/admin/models', rateLimit(20, 'RATE_CONFIG_PER_MIN'), requireAdmin, requireAdminOrigin, async (req, res) => {
     try {
       const credentials = adminCredentials(req.body);
-      res.json({ baseUrl: credentials.baseUrl, models: await fetchModels(credentials) });
+      res.json({ baseUrl: credentials.baseUrl, models: await fetchModels(credentials, { refresh: true }) });
     } catch (error) { configError(res, error); }
   });
   app.post('/api/admin/config', rateLimit(10, 'RATE_CONFIG_PER_MIN'), requireAdmin, requireAdminOrigin, async (req, res) => {
@@ -69,7 +69,7 @@ export function registerAdminRoutes(app, { envPath }) {
       const credentials = adminCredentials(req.body);
       const model = typeof req.body?.model === 'string' ? req.body.model.trim() : '';
       if (!model || model.length > 256) return sendError(res, 400, 'INVALID_MODEL', '请选择有效模型');
-      const models = await fetchModels(credentials);
+      const models = await fetchModels(credentials, { refresh: true });
       if (!models.includes(model)) return sendError(res, 400, 'INVALID_MODEL', '模型不在服务返回的可用列表中，请重新获取模型');
       await writePlatformAIConfig(envPath, { AI_BASE_URL: credentials.baseUrl, AI_API_KEY: credentials.apiKey, AI_MODEL: model });
       process.env.AI_BASE_URL = credentials.baseUrl;

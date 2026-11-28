@@ -1,8 +1,8 @@
-import { useEffect, useRef, useState } from "react";
+import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { ArrowLeft, ArrowRight, Check, ChevronDown, ChevronUp, FileText, History, ImagePlus, Plus, RefreshCw, Settings2, Sparkles, Upload, X } from "lucide-react";
 import { bodyLengthStatus, CREATION_MODES, TARGET_LENGTH_MAX, TARGET_LENGTH_MIN, TARGET_LENGTHS, validTargetLength, WRITING_TONES } from "./creation.js";
 import { AISettingsButton } from "./AISettingsButton";
-import { ArticleHistory } from "./ArticleHistory";
+const ArticleHistory = lazy(() => import('./ArticleHistory').then(module => ({ default: module.ArticleHistory })));
 
 function TargetLengthSetting({ value, mode, disabled, onChange }) {
   const [customOpen, setCustomOpen] = useState(false);
@@ -146,7 +146,7 @@ export function CreatePage({
           <div className="create-submit"><button className="primary-action" disabled={!valid || textCount > 30000 || loading || isUploading || (input.mode !== 'raw' && !aiConfigured)} onClick={generate}>{loading ? <><RefreshCw size={16} className="spin"/>生成中…</> : <>{input.mode === 'raw' ? <FileText size={16}/> : <Sparkles size={16}/>} {input.mode === 'raw' ? '开始排版' : input.mode === 'polish' ? '润色文章' : '生成文章'}<ArrowRight size={16}/></>}</button>{loading ? <div className="generation-feedback" role="status"><span className="activity-line"/><span>正在撰写与检查内容</span><button className="text-link" onClick={cancelGeneration}>取消</button></div> : <p className="submit-note">{isUploading ? '等待素材上传完成' : input.mode === 'raw' ? '保留原文，直接进入编辑' : aiConfigured ? '生成后可继续编辑与排版' : '选择可用的 AI 服务后开始创作'}</p>}</div>
         </aside>
       </section>
-      {historyOpen && <ArticleHistory
+      {historyOpen && <Suspense fallback={null}><ArticleHistory
         drafts={drafts}
         onClose={() => setHistoryOpen(false)}
         onOpenDraft={async id => {
@@ -161,7 +161,7 @@ export function CreatePage({
           if (await openHistory(record)) setHistoryOpen(false);
         }}
         setToast={setToast}
-      />}
+      /></Suspense>}
       {previewImage && assets.get(previewImage) && <div className="modal-backdrop" onClick={() => setPreviewImage(null)}><div className="asset-lightbox" role="dialog" aria-modal="true" aria-label="图片预览" onClick={event => event.stopPropagation()}><button className="modal-close" aria-label="关闭图片预览" onClick={() => setPreviewImage(null)}><X size={20}/></button><img src={assets.get(previewImage).previewUrl || assets.get(previewImage).cacheUrl || assets.get(previewImage).url} alt="素材预览"/></div></div>}
     </main>
   );

@@ -8,7 +8,7 @@ import path from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import sharp from 'sharp';
-import { assetTokens, cleanupExpiredAssets, findImageFiles, imageDateDirectory, imageLifetime } from '../server/image-storage.js';
+import { assetTokens, cleanupExpiredAssets, deleteImageFiles, findImageFiles, imageDateDirectory, imageLifetime, registerImageFile } from '../server/image-storage.js';
 import { articleWithHtml } from '../src/html-document.js';
 
 const day = 86_400_000;
@@ -29,6 +29,30 @@ test('图片目录按北京时间跨日，保留期最少 30 天', () => {
   assert.equal(imageLifetime('45'), 45 * day);
 });
 
+test('图片索引合并首次扫描，上传、删除即时更新，重启可从文件重建', async t => {
+  const directory = await temporaryDirectory(t);
+  await fs.mkdir(path.join(directory, '2026-11-28'));
+  await fs.writeFile(path.join(directory, 'img_existing.png'), 'fixture');
+  let scans = 0;
+  const readdir = fs.readdir;
+  t.mock.method(fs, 'readdir', async (...args) => { scans++; return readdir(...args); });
+  const results = await Promise.all(Array.from({ length: 20 }, () => findImageFiles(directory, 'img_existing')));
+  assert.ok(results.every(files => files[0] === 'img_existing.png'));
+  assert.equal(scans, 2);
+  const filename = '2026-11-28/img_new.png';
+  await fs.writeFile(path.join(directory, filename), 'fixture');
+  await registerImageFile(directory, filename);
+  assert.deepEqual(await findImageFiles(directory, 'img_new'), [filename]);
+  assert.equal(scans, 2);
+  const restarted = await import('../server/image-storage.js?index-restart-test');
+  assert.deepEqual(await restarted.findImageFiles(directory, 'img_new'), [filename]);
+  assert.equal(await deleteImageFiles(directory, 'img_new'), 1);
+  assert.deepEqual(await findImageFiles(directory, 'img_new'), []);
+  await assert.rejects(fs.access(path.join(directory, filename)), { code: 'ENOENT' });
+  await fs.unlink(path.join(directory, 'img_existing.png'));
+  assert.deepEqual(await findImageFiles(directory, 'img_existing'), []);
+});
+
 test('兼容旧目录，按每张图片的时间清理，未满 30 天和其他文件保留', async t => {
   const directory = await temporaryDirectory(t);
   const now = Date.parse('2026-11-06T12:00:00Z');
@@ -47,21 +71,21 @@ test('兼容旧目录，按每张图片的时间清理，未满 30 天和其他�
   await write('2026-10-07/notes.txt', 31 * day);
   await write('other/img_other.png', 31 * day);
   await fs.mkdir(path.join(directory, '2026-10-01'));
-  assert.deepEqual(findImageFiles(directory, 'img_legacy'), ['img_legacy.png']);
-  assert.deepEqual(findImageFiles(directory, 'img_shared'), ['2026-10-07/img_shared.png']);
-  assert.deepEqual(findImageFiles(directory, '../img_legacy'), []);
-  cleanupExpiredAssets(directory, now);
-  assert.deepEqual(findImageFiles(directory, 'img_expired'), []);
-  assert.deepEqual(findImageFiles(directory, 'img_boundary'), []);
-  assert.equal(findImageFiles(directory, 'img_legacy').length, 1);
-  assert.equal(findImageFiles(directory, 'img_shared').length, 1);
-  assert.equal(findImageFiles(directory, 'img_recent').length, 1);
+  assert.deepEqual(await findImageFiles(directory, 'img_legacy'), ['img_legacy.png']);
+  assert.deepEqual(await findImageFiles(directory, 'img_shared'), ['2026-10-07/img_shared.png']);
+  assert.deepEqual(await findImageFiles(directory, '../img_legacy'), []);
+  await cleanupExpiredAssets(directory, now);
+  assert.deepEqual(await findImageFiles(directory, 'img_expired'), []);
+  assert.deepEqual(await findImageFiles(directory, 'img_boundary'), []);
+  assert.equal((await findImageFiles(directory, 'img_legacy')).length, 1);
+  assert.equal((await findImageFiles(directory, 'img_shared')).length, 1);
+  assert.equal((await findImageFiles(directory, 'img_recent')).length, 1);
   await fs.access(path.join(directory, '2026-10-07/notes.txt'));
   await fs.access(path.join(directory, 'other/img_other.png'));
   await assert.rejects(fs.access(path.join(directory, '2026-11-06')), { code: 'ENOENT' });
   await assert.rejects(fs.access(path.join(directory, '2026-10-01')), { code: 'ENOENT' });
-  cleanupExpiredAssets(directory, now + 1000);
-  assert.deepEqual(findImageFiles(directory, 'img_shared'), []);
+  await cleanupExpiredAssets(directory, now + 1000);
+  assert.deepEqual(await findImageFiles(directory, 'img_shared'), []);
   await fs.access(path.join(directory, '2026-10-07/notes.txt'));
 });
 
@@ -150,6 +174,6 @@ test('上传、静态访问、生成校验、AI 读取和删除兼容新旧图�
     assert.equal((await remove(id, { 'X-Asset-Token': token })).status, 204);
     assert.equal((await fetch(base + cacheUrl)).ok, false);
     await assert.rejects(fs.access(path.join(assets, cacheUrl.slice('/uploads/'.length))), { code: 'ENOENT' });
-    assert.deepEqual(findImageFiles(assets, id), []);
+    assert.deepEqual(await findImageFiles(assets, id), []);
   }
 });

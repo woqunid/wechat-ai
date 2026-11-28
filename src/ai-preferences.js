@@ -18,19 +18,28 @@ function normalizePersonalConfig(config) {
 
 export function loadAIPreferences() {
   try {
-    const value = JSON.parse(localStorage.getItem(STORAGE_KEY) || '{}');
+    const value = JSON.parse(sessionStorage.getItem(STORAGE_KEY) || localStorage.getItem(STORAGE_KEY) || '{}');
     const personalConfig = normalizePersonalConfig(value.personalConfig);
-    return {
+    const preferences = {
       provider: value.provider === 'personal' && isPersonalAIConfigured(personalConfig) ? 'personal' : 'platform',
       personalConfig,
+      rememberKey: value.rememberKey === true,
     };
+    if (personalConfig?.apiKey && !preferences.rememberKey) saveAIPreferences(preferences);
+    return preferences;
   } catch {
-    return { provider: 'platform', personalConfig: null };
+    return { provider: 'platform', personalConfig: null, rememberKey: false };
   }
 }
 
 export function saveAIPreferences(preferences) {
-  localStorage.setItem(STORAGE_KEY, JSON.stringify(preferences));
+  const value = { ...preferences, rememberKey: preferences.rememberKey === true };
+  sessionStorage.setItem(STORAGE_KEY, JSON.stringify(value));
+  const persistent = value.rememberKey || !value.personalConfig ? value : {
+    ...value,
+    personalConfig: { ...value.personalConfig, apiKey: '' },
+  };
+  localStorage.setItem(STORAGE_KEY, JSON.stringify(persistent));
 }
 
 export function selectedAIIsReady(preferences, platformStatus) {
