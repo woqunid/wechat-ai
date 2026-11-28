@@ -1,3 +1,5 @@
+import { referencedImageIds } from './asset-references.js';
+
 const DB = 'weave-local';
 export const DRAFT_LIFETIME = 30 * 86_400_000;
 
@@ -393,22 +395,58 @@ export async function saveArticleVersion(article, assets = new Map(), label = '�
 }
 
 export async function listArticleVersions(articleId) {
-  const records = await listLocalRecords('versions');
-  return records.filter(record => record.articleId === articleId).sort((a, b) => b.savedAt - a.savedAt);
+  const db = await openDb();
+  try {
+    return await new Promise((resolve, reject) => {
+      const request = db.transaction('versions').objectStore('versions').index('articleId').getAll(articleId);
+      request.onsuccess = () => resolve(request.result.sort((a, b) => b.savedAt - a.savedAt));
+      request.onerror = () => reject(request.error);
+    });
+  } finally { db.close(); }
 }
 
 export async function localAssetReferences() {
-  const stores = ['drafts', 'history', 'versions', 'inputs', 'aiEditAttachments', 'library'];
+  const stores = ['drafts', 'history', 'versions', 'inputs', 'aiEditAttachments', 'aiEditConversations', 'library'];
   const records = await Promise.all(stores.map(listLocalRecords));
-  const ids = new Set();
-  const visit = value => {
-    if (!value || typeof value !== 'object' || value instanceof Blob) return;
-    for (const [key, item] of Object.entries(value)) {
-      if ((key === 'assetId' || key === 'id' || key === 'coverAssetId') && typeof item === 'string' && /^img_[\w-]+$/.test(item)) ids.add(item);
-      else if (key === 'imageAssetIds' && Array.isArray(item)) for (const id of item) ids.add(id);
-      else if (key !== 'blob') visit(item);
-    }
-  };
-  records.flat().forEach(visit);
-  return ids;
+  return referencedImageIds(records);
+}
+
+export async function localStorageSummary() {
+  const [assets, drafts, history, versions] = await Promise.all(['assets', 'drafts', 'history', 'versions'].map(listLocalRecords));
+  return { images: assets.length, imageBytes: assets.reduce((sum, record) => sum + (record.blob?.size || 0), 0), drafts: drafts.length, articles: history.length, versions: versions.length };
+}
+
+export async function cleanupLocalImages() {
+  await listDrafts();
+  await pruneArticleHistory();
+  const names = ['drafts', 'history', 'versions', 'inputs', 'aiEditAttachments', 'aiEditConversations', 'library', 'assets'];
+  const db = await openDb();
+  try {
+    return await new Promise((resolve, reject) => {
+      const transaction = db.transaction(names, 'readwrite');
+      const rows = {};
+      let remaining = names.length;
+      const result = { images: 0, bytes: 0 };
+      for (const name of names) {
+        const request = transaction.objectStore(name).getAll();
+        request.onsuccess = () => {
+          rows[name] = request.result;
+          if (--remaining) return;
+          const articles = new Set([...rows.drafts, ...rows.history].map(record => record.id));
+          rows.versions = rows.versions.filter(record => {
+            if (articles.has(record.articleId)) return true;
+            transaction.objectStore('versions').delete(record.id); return false;
+          });
+          const ids = referencedImageIds(Object.fromEntries(names.filter(name => name !== 'assets').map(name => [name, rows[name]])));
+          for (const image of rows.assets) if (!ids.has(image.id)) {
+            transaction.objectStore('assets').delete(image.id);
+            result.images++; result.bytes += image.blob?.size || 0;
+          }
+        };
+      }
+      transaction.oncomplete = () => resolve(result);
+      transaction.onerror = () => reject(transaction.error);
+      transaction.onabort = () => reject(transaction.error || new Error('清理失败，原图已保留'));
+    });
+  } finally { db.close(); }
 }

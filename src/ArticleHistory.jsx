@@ -6,12 +6,13 @@ import { deleteArticleHistory, listArticleHistory, listArticleVersions, updateAr
 import { htmlPlainText } from './html-document.js';
 import { createBackup, importBackup, MAX_BACKUP_BYTES } from './backup.js';
 import { downloadJson } from './api.js';
+import { LocalStorageStatus } from './LocalStorageStatus.jsx';
 
 const savedTime = value => new Date(value).toLocaleString('zh-CN', { year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false });
 const expiredImages = record => (record.assets || []).filter(asset => assetExpired(asset)).length;
 const draftTime = value => new Date(value).toLocaleString('zh-CN', { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false });
 
-export function ArticleHistory({ onClose, onOpen, setToast, drafts, onOpenDraft, onDeleteDraft, onImported }) {
+export function ArticleHistory({ onClose, onOpen, setToast, drafts, onOpenDraft, onDeleteDraft, onImported, onCleanup }) {
   const [records, setRecords] = useState(null);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(null);
@@ -170,5 +171,6 @@ export function ArticleHistory({ onClose, onOpen, setToast, drafts, onOpenDraft,
           <h3 id="article-saved-title">已保存历史{records && <span>{records.length}</span>}</h3>{savedContent}
         </section>}
       </div>
+      <LocalStorageStatus onCleanup={onCleanup} onUpdated={load} setToast={setToast}/>
   </Modal>;
 }

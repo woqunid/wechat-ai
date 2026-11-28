@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { beforeEach, test } from 'node:test';
 import { indexedDB, IDBKeyRange } from 'fake-indexeddb';
 import { createBackup, importBackup } from '../src/backup.js';
-import { listArticleHistory, listArticleVersions, listDrafts, listLocalRecords, localAssetReferences, MAX_ARTICLE_VERSIONS, saveArticleHistory, saveArticleVersion, saveAsset, saveDraft, updateArticleHistory, writeLocalRecords } from '../src/storage.js';
+import { cleanupLocalImages, listArticleHistory, listArticleVersions, listDrafts, listLocalRecords, localAssetReferences, MAX_ARTICLE_VERSIONS, saveArticleHistory, saveArticleVersion, saveAsset, saveDraft, saveLocalRecord, updateArticleHistory, writeLocalRecords } from '../src/storage.js';
 
 globalThis.indexedDB = indexedDB;
 globalThis.IDBKeyRange = IDBKeyRange;
@@ -97,4 +97,25 @@ test('正文之外保存的封面也包含在备份中，导入后仍指向本�
   const cover = (await listLocalRecords('assets')).find(record => record.id === copy.article.publishing.coverAssetId);
   assert.equal(cover.asset.kind, 'cover');
   assert.equal(await cover.blob.text(), 'image');
+});
+
+test('清理只移除无引用图片，保留归档、版本、封面与收藏引用', async () => {
+  const source = { ...article(), publishing: { coverAssetId: 'img_cover' } };
+  for (const id of ['img_local', 'img_cover', 'img_snippet', 'img_version', 'img_unused']) await saveAsset({ id, mime: 'image/png' }, new Blob(['image'], { type: 'image/png' }));
+  await saveDraft({ article: source });
+  await saveArticleVersion({ ...source, blocks: [...source.blocks, { id: 'old', type: 'imageCard', assetId: 'img_version' }] });
+  await saveLocalRecord('library', { id: 'snippet', kind: 'snippet', name: '收藏图文', html: '<p><img data-asset-id="img_snippet"></p>' });
+  const result = await cleanupLocalImages();
+  assert.equal(result.images, 1);
+  assert.deepEqual((await listLocalRecords('assets')).map(record => record.id).sort(), ['img_cover', 'img_local', 'img_snippet', 'img_version']);
+});
+
+test('常用文字素材随备份恢复，当前创作偏好不被覆盖', async () => {
+  await saveLocalRecord('library', { id: 'material', kind: 'material', name: '品牌资料', text: '固定品牌介绍', savedAt: Date.now() });
+  await saveLocalRecord('preferences', { id: 'creation', value: { tone: 'formal' } });
+  const backup = await createBackup();
+  await saveLocalRecord('preferences', { id: 'creation', value: { tone: 'plain' } });
+  await importBackup(backup);
+  assert.equal((await listLocalRecords('library')).filter(record => record.kind === 'material').length, 2);
+  assert.equal((await listLocalRecords('preferences'))[0].value.tone, 'plain');
 });

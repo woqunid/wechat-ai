@@ -1,6 +1,7 @@
 import { ArticleSchema, uid } from './core.js';
 import { ensureHtmlArticle } from './document-model.js';
 import { sanitizeHtml } from './html-document.js';
+import { referencedImageIds } from './asset-references.js';
 import { DRAFT_LIFETIME, HISTORY_LIFETIME, listLocalRecords, writeLocalRecords } from './storage.js';
 
 export const MAX_BACKUP_BYTES = 150 * 1024 * 1024;
@@ -11,16 +12,6 @@ const clean = value => {
   if (!value || typeof value !== 'object') return value;
   return Object.fromEntries(Object.entries(value).filter(([key]) => !['apiKey', 'deleteToken', 'previewUrl', 'blob'].includes(key)).map(([key, item]) => [key, clean(item)]));
 };
-
-export function referencedImageIds(value, ids = new Set()) {
-  if (!value || typeof value !== 'object') return ids;
-  for (const [key, item] of Object.entries(value)) {
-    if (['id', 'assetId', 'coverAssetId'].includes(key) && typeof item === 'string' && imageId.test(item)) ids.add(item);
-    else if (key === 'imageAssetIds' && Array.isArray(item)) item.forEach(id => ids.add(id));
-    else if (key !== 'blob') referencedImageIds(item, ids);
-  }
-  return ids;
-}
 
 async function encodeImage(blob) {
   const bytes = new Uint8Array(await blob.arrayBuffer());
@@ -66,7 +57,8 @@ export async function importBackup(backup) {
     return [name, values];
   }));
   for (const record of records.library) {
-    if (!record || typeof record.id !== 'string' || typeof record.name !== 'string' || record.name.length > 40 || !['style', 'snippet', 'profile'].includes(record.kind)) throw new Error('备份中的收藏格式不正确');
+    if (!record || typeof record.id !== 'string' || typeof record.name !== 'string' || record.name.length > 40 || !['style', 'snippet', 'profile', 'material'].includes(record.kind)) throw new Error('备份中的收藏格式不正确');
+    if (record.kind === 'material' && (typeof record.text !== 'string' || record.text.length > 30_000)) throw new Error('备份中的常用素材格式不正确');
     if (record.kind === 'snippet') record.html = sanitizeHtml(record.html);
     if (record.kind === 'style' && (!ArticleSchema.shape.templateId.safeParse(record.templateId).success || typeof record.page !== 'string' || !record.styles || Object.values(record.styles).some(value => typeof value !== 'string'))) throw new Error('备份中的版式格式不正确');
   }

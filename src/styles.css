@@ -1081,6 +1081,7 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-
 .local-tool-result { padding: 12px 0; border-bottom: 1px solid var(--border-subtle); font-size: 12px; line-height: 1.8; }
 .local-tool-result p { margin: 6px 0; color: var(--text-secondary); }
 .cover-preview { display: block; width: 100%; height: auto; margin: 10px 0; border-radius: 5px; }
+.material-text-preview { white-space: pre-wrap; max-height: 180px; overflow-y: auto; }
 
 [data-editor-key] {
   scroll-margin-block: 24px;

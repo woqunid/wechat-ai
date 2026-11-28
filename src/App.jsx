@@ -30,6 +30,7 @@ import {
   saveArticleVersion,
   readLocalRecord,
   saveLocalRecord,
+  cleanupLocalImages,
 } from "./storage";
 import { absoluteUrl, assetAvailable, downloadJson, postJson, requestJson, uploadAsset } from "./api.js";
 import { ConfirmDialog } from "./Modal.jsx";
@@ -148,6 +149,14 @@ function WorkspaceApp() {
     const [records, items] = await Promise.all([listDrafts(), loadAssets()]);
     setDrafts(records);
     setAssets(new Map(items.map(asset => [asset.id, asset])));
+  };
+  const cleanupImages = async () => {
+    clearTimeout(inputTimer.current); clearTimeout(draftTimer.current);
+    if (page === 'edit' && article) await persistDraft({ article, generationInput, snapshot: savedSnapshot }, { page: 'edit' });
+    else await saveInputs(input);
+    const result = await cleanupLocalImages();
+    await refreshLocal();
+    return result;
   };
   useEffect(() => {
     if (page !== 'edit' || !article?.id) return;
@@ -697,6 +706,7 @@ function WorkspaceApp() {
           removeDraft={removeDraft}
           openHistory={openHistory}
           onImported={refreshLocal}
+          onCleanup={cleanupImages}
           cancelGeneration={cancelGeneration}
           generate={generate}
           addFiles={addFiles}
@@ -715,6 +725,7 @@ function WorkspaceApp() {
           onHistorySaved={() => saveArticleHistory(article, assets)}
           onHistoryOpened={openHistory}
           onImported={refreshLocal}
+          onCleanup={cleanupImages}
           savedSnapshot={savedSnapshot}
           onSnapshotSaved={saveArticleSnapshot}
           onSnapshotCleared={() => setSavedSnapshot(null)}
