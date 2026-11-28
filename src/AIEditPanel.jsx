@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowUp, Check, FileText, Image, Link2, Paperclip, Sparkles, RefreshCw, Square, X } from 'lucide-react';
 import { uid } from './core.js';
 import { absoluteUrl, assetAvailable, postStream, requestJson, uploadAsset } from './api.js';
-import { AIEditResponseSchema, AI_EDIT_TIMEOUT_MS, aiEditConversation, aiEditSummary, aiEditTargets, appliedAIEditStatus, buildAIEdit, createAIReference, describeAIEdit, isImageBlock, mergeAIEdit, revertAIEdit, sameAIReference, validAIReference } from './ai-edit.js';
+import { AIEditResponseSchema, AIWebSourcesSchema, AI_EDIT_TIMEOUT_MS, aiEditConversation, aiEditSummary, aiEditTargets, appliedAIEditStatus, buildAIEdit, createAIReference, describeAIEdit, isImageBlock, mergeAIEdit, revertAIEdit, sameAIReference, validAIReference } from './ai-edit.js';
 import { readImageLink } from './image-assets.js';
 import { loadAIEditAttachments, loadAIEditConversation, saveAIEditAttachments, saveAIEditConversation } from './storage.js';
 import { renderArticle } from './renderer.js';
@@ -41,6 +41,7 @@ export function useAIEdit({ article, setArticle, assets, aiRequest, disabled, on
   const [candidate, setCandidate] = useState(null);
   const [showCandidate, setShowCandidate] = useState(true);
   const [autoApply, setAutoApply] = useState(false);
+  const [webSearch, setWebSearch] = useState(false);
   const request = useRef(null);
   const requestMessage = useRef(null);
   const latest = useRef(null);
@@ -65,6 +66,7 @@ export function useAIEdit({ article, setArticle, assets, aiRequest, disabled, on
     request.current?.abort();
     request.current = null;
     setReferences([]); setMessages([]); setPrompt(''); setBusy(''); setError(''); setCandidate(null); setShowCandidate(true);
+    setWebSearch(false);
     setAttachments([]); latest.current.attachments = []; setAttachmentsReady(false);
     loadedAttachmentsFor.current = null;
     loadedConversationFor.current = null;
@@ -258,6 +260,7 @@ export function useAIEdit({ article, setArticle, assets, aiRequest, disabled, on
   const submit = async (event, { retry, regenerate = false, withoutImages = retry?.withoutImages || false } = {}) => {
     event?.preventDefault();
     const previousRequest = regenerate ? candidate?.generationRequest : retry;
+    const searchEnabled = previousRequest ? previousRequest.webSearch === true : webSearch;
     const instruction = (previousRequest?.text || prompt).trim();
     if (request.current || disabled || attachmentBusy || !attachmentsReady || !instruction) return;
     const original = latest.current.article;
@@ -278,7 +281,7 @@ export function useAIEdit({ article, setArticle, assets, aiRequest, disabled, on
     const selectedAttachments = previousRequest ? latest.current.attachments.filter(attachment => previousRequest.attachmentIds.includes(attachment.id)) : latest.current.attachments.filter(attachment => attachment.enabled !== false);
     const userMessageId = retry?.id || uid('msg');
     requestMessage.current = userMessageId;
-    const generationRequest = { id: userMessageId, role: 'user', text: instruction, status: 'pending', requestBase: original, requestSource: working, referenceCount: selected.length, references: selected.map(({ snapshot, assetId, ...reference }) => reference), retryReferences: selected, withoutImages, attachmentIds: selectedAttachments.map(attachment => attachment.id), attachmentNames: selectedAttachments.map(attachment => attachment.name) };
+    const generationRequest = { id: userMessageId, role: 'user', text: instruction, status: 'pending', webSearch: searchEnabled, requestBase: original, requestSource: working, referenceCount: selected.length, references: selected.map(({ snapshot, assetId, ...reference }) => reference), retryReferences: selected, withoutImages, attachmentIds: selectedAttachments.map(attachment => attachment.id), attachmentNames: selectedAttachments.map(attachment => attachment.name) };
     setMessages(previous => [...previous.filter(message => message.id !== userMessageId), generationRequest]);
     if (regenerate) {
       setMessages(previous => previous.map(message => message.id === candidate.messageId ? { ...message, status: 'discarded' } : message));
@@ -296,7 +299,7 @@ export function useAIEdit({ article, setArticle, assets, aiRequest, disabled, on
         ? { kind: 'image', name: attachment.name, assetId: attachment.assetId }
         : { kind: 'document', name: attachment.name, text: attachment.text, imageAssetIds: attachment.images.map(image => image.assetId) });
       const requestReferences = selected.map(({ snapshot, assetId, ...reference }) => assetId && !withoutImages ? { ...reference, assetId } : reference);
-      const payload = { article: working, prompt: instruction, references: requestReferences, messages: aiEditConversation(messages.filter(message => message.id !== userMessageId).map(message => regenerate && message.id === candidate.messageId ? { ...message, status: 'discarded' } : message)), attachments: requestAttachments, pendingChanges: aiEditSummary(original, working), ...aiRequest };
+      const payload = { article: working, prompt: instruction, references: requestReferences, messages: aiEditConversation(messages.filter(message => message.id !== userMessageId).map(message => regenerate && message.id === candidate.messageId ? { ...message, status: 'discarded' } : message)), attachments: requestAttachments, pendingChanges: aiEditSummary(original, working), webSearch: searchEnabled, ...aiRequest };
       const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(AI_EDIT_TIMEOUT_MS + 10000)]);
       const generate = async layoutRepair => {
         const data = await postStream('/api/articles/edit', { ...payload, ...(layoutRepair ? { layoutRepair } : {}) }, {
@@ -307,14 +310,14 @@ export function useAIEdit({ article, setArticle, assets, aiRequest, disabled, on
           if (issue.code === 'NOT_FOUND') issue.message = 'AI修改接口尚未启动，请重启后端服务';
           throw issue;
         });
-        return AIEditResponseSchema.parse({ message: data.message, operations: data.operations });
+        return { ...AIEditResponseSchema.parse({ message: data.message, operations: data.operations }), sources: AIWebSourcesSchema.parse(data.sources || []) };
       };
       const sentReferenceIds = new Set(selected.map(reference => reference.id));
       setReferences(previous => previous.filter(reference => !sentReferenceIds.has(reference.id)));
       const insertableAssetIds = cachedAttachments.flatMap(attachmentImages).map(image => image.assetId);
       let result, next, checkedSource, merged, errorReport, previewAssets = latest.current.assets;
       for (let attempt = 0; attempt < 2; attempt++) {
-        result = await generate(attempt ? { result, issue: errorReport } : undefined);
+        result = await generate(attempt ? { result: { message: result.message, operations: result.operations }, issue: errorReport } : undefined);
         setStreamed(null);
         next = buildAIEdit(working, result.operations, { references: selected, assetIds: insertableAssetIds });
         checkedSource = latest.current.article;
@@ -336,7 +339,7 @@ export function useAIEdit({ article, setArticle, assets, aiRequest, disabled, on
       if (latest.current.disabled) throw new Error('请先结束其他生成或排版试用，再重试');
       const messageId = uid('msg');
       const applyDirectly = autoApply && hasChanges;
-      setMessages(previous => [...previous.map(message => ({ ...message, ...(message.id === userMessageId ? { status: 'answered' } : {}), ...((changed || applyDirectly) && message.id === candidate?.messageId ? { status: 'superseded' } : {}) })), { id: messageId, role: 'assistant', text: result.message, targets: aiEditTargets(result.operations, selected), ...(hasChanges && (changed || regenerate || applyDirectly) ? { status: applyDirectly ? 'applied' : 'pending', ...(applyDirectly ? { appliedBase: checkedSource, appliedNext: merged } : {}) } : {}) }]);
+      setMessages(previous => [...previous.map(message => ({ ...message, ...(message.id === userMessageId ? { status: 'answered' } : {}), ...((changed || applyDirectly) && message.id === candidate?.messageId ? { status: 'superseded' } : {}) })), { id: messageId, role: 'assistant', text: result.message, ...(result.sources.length ? { sources: result.sources } : {}), targets: aiEditTargets(result.operations, selected), ...(hasChanges && (changed || regenerate || applyDirectly) ? { status: applyDirectly ? 'applied' : 'pending', ...(applyDirectly ? { appliedBase: checkedSource, appliedNext: merged } : {}) } : {}) }]);
       if (applyDirectly) {
         setArticle({ ...merged, settings: { ...merged.settings, aiEdited: true }, updatedAt: new Date().toISOString() });
         setCandidate(null); setShowCandidate(true); onApplied(); setToast('修改已应用，可撤销');
@@ -381,7 +384,7 @@ export function useAIEdit({ article, setArticle, assets, aiRequest, disabled, on
       setError('');
     } catch (cause) { setError(cause.message); }
   };
-  return { references, referenceArticle, messages, prompt, setPrompt, busy, streamed, error, attachments, attachmentsReady, attachmentBusy, addAttachments, addImageLink, removeAttachment, toggleAttachment, autoApply, setAutoApply, candidate, problem: resolved.problem, changes, invalidReferences, showCandidate, setShowCandidate, previewArticle: showCandidate && !disabled ? resolved.article : null, addReference, removeReference: referenceId => setReferences(previous => previous.filter(reference => reference.id !== referenceId)), submit, retry: (message, withoutImages) => submit(null, { retry: message, withoutImages }), regenerate: () => submit(null, { regenerate: true }), revertChange, stop, discard, apply, clearConversation };
+  return { references, referenceArticle, messages, prompt, setPrompt, busy, streamed, error, attachments, attachmentsReady, attachmentBusy, addAttachments, addImageLink, removeAttachment, toggleAttachment, autoApply, setAutoApply, webSearch, setWebSearch, candidate, problem: resolved.problem, changes, invalidReferences, showCandidate, setShowCandidate, previewArticle: showCandidate && !disabled ? resolved.article : null, addReference, removeReference: referenceId => setReferences(previous => previous.filter(reference => reference.id !== referenceId)), submit, retry: (message, withoutImages) => submit(null, { retry: message, withoutImages }), regenerate: () => submit(null, { regenerate: true }), revertChange, stop, discard, apply, clearConversation };
 }
 
 export function AIEditPanel({ editor, article, assets, disabled, onLocate }) {
@@ -415,9 +418,17 @@ export function AIEditPanel({ editor, article, assets, disabled, onLocate }) {
     <div className="ai-edit-messages" role="log" aria-label="修改对话记录" aria-live="polite" aria-relevant="additions text">
       {editor.messages.length > 0 && <div className="ai-edit-messages-head"><button className="text-link" type="button" disabled={Boolean(editor.busy || editor.candidate)} title={editor.candidate ? '请先应用或取消当前方案' : undefined} onClick={editor.clearConversation}>清空对话</button></div>}
       {!editor.messages.length && <div className="ai-edit-empty"><span className="ai-empty-icon"><Sparkles size={23}/></span><h3>让文章更进一步</h3><p>调整文字、图片或排版。</p><div className="ai-prompt-suggestions">{[...(hasImages ? ['把附件图片插入到合适的位置'] : []), '精简表达，保留关键信息', '优化开头，更快切入主题', '统一段落间距与文字样式'].map(text => <button type="button" key={text} disabled={disabled} onClick={() => editor.setPrompt(text)}>{text}<ArrowUp size={13}/></button>)}</div></div>}
-      {editor.messages.map(message => <div key={message.id} className={`ai-edit-message ${message.role}`}><strong>{message.role === 'user' ? '你' : <><Sparkles size={12}/>Weave AI</>}</strong><p>{message.text}</p>{message.referenceCount > 0 && <details className="ai-edit-message-references"><summary>{message.referenceCount} 处引用</summary><div>{message.references?.map((reference, index) => <p key={index}>{reference.text || '图片引用'}</p>)}</div></details>}{message.attachmentNames?.length > 0 && <small>附件：{message.attachmentNames.join('、')}{message.withoutImages ? '（仅文字）' : ''}</small>}{message.status && message.status !== 'answered' && <small className={`ai-message-status ${message.status}`}>{({ pending: message.role === 'user' ? '发送中' : editor.problem ? '方案已失效' : '待应用', applied: '已应用', discarded: '已取消', superseded: '已被后续修改替代', failed: message.failure || '生成失败', stopped: '已停止', reverted: '已撤销' })[message.status]}</small>}{['failed', 'stopped'].includes(message.status) && <div className="ai-message-retry"><button className="text-link" type="button" disabled={Boolean(editor.busy || disabled)} onClick={() => editor.retry(message)}>重试</button>{message.errorCode === 'VISION_UNSUPPORTED' && <button className="text-link" type="button" disabled={Boolean(editor.busy || disabled)} onClick={() => editor.retry(message, true)}>去掉图片后重试</button>}</div>}</div>)}
+      {editor.messages.map(message => <div key={message.id} className={`ai-edit-message ${message.role}`}>
+        <strong>{message.role === 'user' ? '你' : <><Sparkles size={12}/>Weave AI</>}</strong><p>{message.text}</p>
+        {message.webSearch && <small>联网搜索</small>}
+        {message.sources?.length > 0 && <details className="ai-edit-message-references ai-edit-message-sources"><summary>{message.sources.length} 个搜索来源</summary><div>{message.sources.map(source => <p key={source.url}><a href={source.url} target="_blank" rel="noopener noreferrer">{source.title}</a>{source.publishedDate && <span>{source.publishedDate}</span>}</p>)}</div></details>}
+        {message.referenceCount > 0 && <details className="ai-edit-message-references"><summary>{message.referenceCount} 处引用</summary><div>{message.references?.map((reference, index) => <p key={index}>{reference.text || '图片引用'}</p>)}</div></details>}
+        {message.attachmentNames?.length > 0 && <small>附件：{message.attachmentNames.join('、')}{message.withoutImages ? '（仅文字）' : ''}</small>}
+        {message.status && message.status !== 'answered' && <small className={`ai-message-status ${message.status}`}>{({ pending: message.role === 'user' ? '发送中' : editor.problem ? '方案已失效' : '待应用', applied: '已应用', discarded: '已取消', superseded: '已被后续修改替代', failed: message.failure || '生成失败', stopped: '已停止', reverted: '已撤销' })[message.status]}</small>}
+        {['failed', 'stopped'].includes(message.status) && <div className="ai-message-retry"><button className="text-link" type="button" disabled={Boolean(editor.busy || disabled)} onClick={() => editor.retry(message)}>重试</button>{message.errorCode === 'VISION_UNSUPPORTED' && <button className="text-link" type="button" disabled={Boolean(editor.busy || disabled)} onClick={() => editor.retry(message, true)}>去掉图片后重试</button>}</div>}
+      </div>)}
       {editor.busy && editor.streamed?.message && <div className="ai-edit-message assistant" aria-hidden="true"><strong><Sparkles size={12}/>Weave AI</strong><p>{editor.streamed.message}</p></div>}
-      {editor.busy && <div className="ai-edit-progress" role="status"><span className="ai-thinking"><i/><i/><i/></span><span>{editor.busy === 'checking' ? '检查改动与布局…' : editor.busy === 'repairing' ? '修复手机布局溢出…' : editor.streamed?.retrying ? '方案未通过检查，正在修正…' : '生成修改方案…'}</span>{editor.streamed?.chars > 0 && <small aria-hidden="true">已生成 {editor.streamed.chars.toLocaleString()} 字符</small>}</div>}
+      {editor.busy && <div className="ai-edit-progress" role="status"><span className="ai-thinking"><i/><i/><i/></span><span>{editor.busy === 'checking' ? '检查改动与布局…' : editor.busy === 'repairing' ? '修复手机布局溢出…' : editor.streamed?.stage === 'planning' ? '正在整理搜索关键词…' : editor.streamed?.stage === 'searching' ? '正在搜索资料…' : editor.streamed?.retrying ? '方案未通过检查，正在修正…' : '生成修改方案…'}</span>{editor.streamed?.chars > 0 && <small aria-hidden="true">已生成 {editor.streamed.chars.toLocaleString()} 字符</small>}</div>}
       <div ref={end}/>
     </div>
     {editor.candidate && <div className={`ai-edit-review${editor.problem ? ' is-invalid' : ''}`}>
@@ -451,7 +462,10 @@ export function AIEditPanel({ editor, article, assets, disabled, onLocate }) {
         <button type="button" className="ai-edit-link-add" disabled={attachDisabled || !link.trim()} onClick={addLink}>{editor.attachmentBusy ? <RefreshCw size={12} className="spin"/> : '添加'}</button>
         <button type="button" className="ai-edit-link-close" aria-label="收起图片链接" disabled={editor.attachmentBusy} onClick={() => setLinkOpen(false)}><X size={12}/></button>
       </div>}
-      <label className="ai-edit-auto-apply"><input type="checkbox" checked={editor.autoApply} disabled={Boolean(editor.busy)} onChange={event => editor.setAutoApply(event.target.checked)}/>校验通过后直接应用</label>
+      <div className="ai-edit-options">
+        <label className="ai-edit-auto-apply"><input type="checkbox" checked={editor.autoApply} disabled={Boolean(editor.busy)} onChange={event => editor.setAutoApply(event.target.checked)}/>校验通过后直接应用</label>
+        <label className="ai-edit-auto-apply"><input type="checkbox" checked={editor.webSearch} disabled={Boolean(editor.busy || disabled)} onChange={event => editor.setWebSearch(event.target.checked)}/>联网搜索</label>
+      </div>
       <textarea aria-label="AI修改要求" value={editor.prompt} disabled={disabled} onChange={event => editor.setPrompt(event.target.value)} maxLength={4000} rows={3} placeholder={editor.candidate ? '继续调整方案…' : hasImages ? '例如：把图片放到合适的位置' : '你想如何调整？'} onKeyDown={event => { if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) { event.preventDefault(); editor.submit(); } }}/>
       <div className="ai-edit-composer-footer"><div className="ai-edit-composer-tools"><button className="ai-edit-upload" type="button" aria-label="上传图片或文档" title="上传图片或文档" disabled={attachDisabled} onClick={() => fileInput.current?.click()}><Paperclip size={16}/></button><button className={`ai-edit-upload${linkOpen ? ' on' : ''}`} type="button" aria-label="添加图片链接" aria-expanded={linkOpen} title="添加图床图片链接" disabled={attachDisabled} onClick={() => setLinkOpen(value => !value)}><Link2 size={16}/></button></div><span>Enter 发送 · Shift + Enter 换行</span>{editor.busy ? <button className="ai-edit-send stop" type="button" onClick={editor.stop} aria-label="停止生成"><Square size={13}/></button> : <button className="ai-edit-send" type="submit" aria-label="发送修改要求" disabled={disabled || editor.attachmentBusy || editor.attachmentsReady === false || !editor.prompt.trim() || editor.invalidReferences.length > 0 || Boolean(editor.problem)}><ArrowUp size={18}/></button>}</div>
       {editor.attachmentBusy && <p className="ai-edit-upload-progress" role="status"><RefreshCw size={12} className="spin"/>{linkOpen ? '正在读取图片链接…' : '正在处理附件…'}</p>}

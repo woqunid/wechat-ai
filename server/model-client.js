@@ -14,6 +14,10 @@ export const isUnsupportedVisionRequest = error => {
 };
 
 const respondModelFailure = (res, error, signal, { code, message, timeoutMessage = message }) => {
+  if (error?.code?.startsWith('WEB_SEARCH_')) {
+    res.locals.modelFailure = { kind: 'search' };
+    return sendError(res, error.status || 502, error.code, error.message);
+  }
   const timeout = signal.aborted || ['TimeoutError', 'AbortError'].includes(error?.name);
   const upstream = Boolean(error?.status);
   code = timeout ? 'AI_TIMEOUT' : error?.upstreamCode === 'model_price_error' ? 'AI_UPSTREAM_CONFIG_ERROR' : upstream ? 'AI_UPSTREAM_ERROR' : code;
@@ -109,7 +113,7 @@ async function requestModel({ config, system, inputData, signal, imageInputs = [
 
 // 统一处理：AI 配置解析、客户端断开中止、最多两次尝试、用量统计与失败响应。
 // attempt 返回响应函数表示完成；抛错则带着 lastError 重试；fallback 在两次尝试都未完成时兜底。
-export async function runModelTask(req, res, { timeoutMs, attempt: tryOnce, fallback, failure, onDelta }) {
+export async function runModelTask(req, res, { timeoutMs, prepare, attempt: tryOnce, fallback, failure, onDelta }) {
   const controller = new AbortController();
   res.once('close', () => { if (!res.writableEnded) controller.abort(); });
   const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(timeoutMs)]);
@@ -118,18 +122,24 @@ export async function runModelTask(req, res, { timeoutMs, attempt: tryOnce, fall
   catch (error) { return sendError(res, error.status || 502, error.code || 'AI_CONFIG_ERROR', error.message || '无法连接 AI 服务'); }
   if (rejectMissingAIConfig(res, config)) return;
   const usages = res.locals.modelUsages = [];
-  const meta = extra => ({ model: config.model, retried: usages.length > 1, ...extra, ...usageMeta(usages) });
+  let retried = false;
+  const meta = extra => ({ model: config.model, retried, ...extra, ...usageMeta(usages) });
+  const request = async ({ onDelta: reportDelta = onDelta, ...options }) => {
+    const usageIndex = usages.push(normalizeUsage()) - 1;
+    const output = await requestModel({ config, signal, onDelta: reportDelta, ...options }).catch(error => {
+      if (reportDelta && error.status === 400 && /stream/i.test(error.upstreamMessage || '')) return requestModel({ config, signal, ...options });
+      throw error;
+    });
+    usages[usageIndex] = output.usage;
+    return output.text;
+  };
+  if (prepare) {
+    try { await prepare({ request, signal }); }
+    catch (error) { if (!controller.signal.aborted) return respondModelFailure(res, error, signal, failure); return; }
+  }
   let lastError;
   for (let attempt = 0; attempt < 2 && !signal.aborted; attempt++) {
-    usages.push(normalizeUsage());
-    const request = async options => {
-      const output = await requestModel({ config, signal, onDelta, ...options }).catch(error => {
-        if (onDelta && error.status === 400 && /stream/i.test(error.upstreamMessage || '')) return requestModel({ config, signal, ...options });
-        throw error;
-      });
-      usages[attempt] = output.usage;
-      return output.text;
-    };
+    retried = attempt > 0;
     try {
       const respond = await tryOnce({ attempt, lastError, request });
       if (!respond) continue;

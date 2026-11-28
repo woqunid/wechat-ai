@@ -210,11 +210,12 @@ test('草稿到期边界清理附件和编辑位置，保留未到期草稿与�
 
 test('AI 对话按文章保存，刷新后恢复待应用方案并结束中断的请求', async () => {
   const copy = article('copy');
-  const generationRequest = { id: 'u2', role: 'user', text: '改短', status: 'answered', requestBase: copy, requestSource: copy };
+  const generationRequest = { id: 'u2', role: 'user', text: '改短', status: 'answered', webSearch: true, requestBase: copy, requestSource: copy };
+  const sources = [{ title: '搜索来源', url: 'https://example.com/update', publishedDate: '2026-11-28' }];
   await saveAIEditConversation('first', [
     { id: 'u1', role: 'user', text: '第一轮', status: 'answered', requestBase: copy, requestSource: copy },
     { id: 'a1', role: 'assistant', text: '已应用', status: 'applied', appliedBase: copy, appliedNext: copy },
-    { id: 'a2', role: 'assistant', text: '待确认', status: 'pending' },
+    { id: 'a2', role: 'assistant', text: '待确认', status: 'pending', sources },
     { id: 'a3', role: 'assistant', text: '丢失的方案', status: 'pending' },
     { id: 'u3', role: 'user', text: '发送中', status: 'pending', requestBase: copy, requestSource: copy },
   ], { base: copy, next: copy, messageId: 'a2', generationRequest, generationSource: copy });
@@ -223,6 +224,8 @@ test('AI 对话按文章保存，刷新后恢复待应用方案并结束中断�
   assert.ok(messages.every(message => !message.requestBase && !message.requestSource && !message.appliedBase && !message.appliedNext));
   assert.equal(candidate.messageId, 'a2');
   assert.equal(candidate.generationRequest.requestBase, undefined);
+  assert.equal(candidate.generationRequest.webSearch, true);
+  assert.deepEqual(messages.find(message => message.id === 'a2').sources, sources);
   await saveAIEditConversation('first', Array.from({ length: 70 }, (_, index) => ({ id: `m${index}`, role: 'user', text: String(index) })), null);
   const trimmed = await loadAIEditConversation('first');
   assert.equal(trimmed.messages.length, 60);

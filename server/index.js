@@ -29,6 +29,7 @@ import { blocksFromDocxHtml, decodeText, isDocx, isPdf, MAX_EDIT_IMAGE_BYTES, MA
 import { isUnsupportedVisionRequest, parseModelJson, runModelTask, partialMessage } from './model-client.js';
 import { registerAdminRoutes } from './admin-routes.js';
 import { registerStaticAssets } from './static-assets.js';
+import { prepareWebSearch, webSearchInstructions } from './web-search.js';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 dotenv.config({ path: path.join(root, '.env') });
@@ -337,7 +338,7 @@ const listStyles = (styles, count = 6) => styles.slice(0, count).map(style => st
 app.post('/api/articles/edit', rateLimit(20, 'RATE_EDIT_PER_MIN'), concurrentGenerationLimit, requireOrigin(), async (req, res) => {
   const parsed = AIEditRequestSchema.safeParse(req.body);
   if (!parsed.success) return sendError(res, 400, 'INVALID_EDIT_INPUT', '请提供有效文章和1–4000字的修改要求');
-  const { article, prompt, references, messages, attachments, pendingChanges, layoutRepair } = parsed.data;
+  const { article, prompt, references, messages, attachments, pendingChanges, layoutRepair, webSearch } = parsed.data;
   if (new Set(article.blocks.map(block => block.id)).size !== article.blocks.length) return sendError(res, 400, 'INVALID_CONTENT_REFS', '文章内容编号重复，请恢复草稿后重试');
   const assetIds = [...new Set(article.blocks.filter(isImageBlock).map(block => block.assetId))];
   const dimensions = assetIds => Promise.all(assetIds.map(async assetId => {
@@ -375,7 +376,7 @@ app.post('/api/articles/edit', rateLimit(20, 'RATE_EDIT_PER_MIN'), concurrentGen
   let fallback;
   const respond = ({ result, candidate, ignored }) => meta => {
     const note = ignored.length ? `\n已忽略公众号不支持的样式：${listStyles(ignored)}${ignored.length > 6 ? ' 等' : ''}` : '';
-    res.json({ ...result, message: result.message.slice(0, 4000 - note.length) + note, changes: describeAIEdit(article, candidate), meta: meta() });
+    res.json({ ...result, message: result.message.slice(0, 4000 - note.length) + note, changes: describeAIEdit(article, candidate), ...(input.webSearch ? { sources: input.webSearch.sources.map(({ content, ...source }) => source) } : {}), meta: meta() });
   };
   const send = req.get('accept')?.includes('application/x-ndjson') ? streamNdjson(res) : null;
   let lastProgress = 0;
@@ -387,10 +388,14 @@ app.post('/api/articles/edit', rateLimit(20, 'RATE_EDIT_PER_MIN'), concurrentGen
   await runModelTask(req, res, {
     timeoutMs: AI_EDIT_TIMEOUT_MS,
     onDelta,
+    prepare: webSearch ? async ({ request, signal }) => {
+      input.webSearch = await prepareWebSearch({ article, prompt, references, messages: input.conversation, request, signal, onProgress: send });
+    } : undefined,
     failure: { code: 'AI_EDIT_FAILED', message: '修改方案未通过内容或版式检查，原稿已保留，请重试', timeoutMessage: '修改方案生成超时，原稿已保留，请重试' },
     async attempt({ attempt, lastError, request }) {
       if (attempt) send?.({ type: 'retry' });
-      const output = await request({ system: article.html ? htmlEditInstructions : editInstructions, inputData: { ...input, previousValidationError: lastError?.message.slice(0, 1200) }, imageInputs: visionInputs });
+      const system = article.html ? htmlEditInstructions : editInstructions;
+      const output = await request({ system: webSearch ? `${system}\n${webSearchInstructions}` : system, inputData: { ...input, previousValidationError: lastError?.message.slice(0, 1200) }, imageInputs: visionInputs });
       const result = AIEditResponseSchema.parse(parseModelJson(output));
       const ignored = [...new Set(result.operations.flatMap(op => op.html ? unsupportedStyles(op.html) : []))];
       let candidate;

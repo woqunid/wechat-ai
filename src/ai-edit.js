@@ -9,6 +9,14 @@ import { articleWithHtml, cssDeclarations, findHtmlNode, htmlElements, htmlTree,
 export const AI_EDIT_TIMEOUT_MS = 180_000;
 const id = z.string().min(1).max(80);
 const text = max => z.string().max(max).refine(value => !/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/.test(value));
+export const AIWebSourcesSchema = z.array(z.object({
+  title: text(240).min(1),
+  url: z.string().url().max(2048).refine(value => {
+    try { const url = new URL(value); return ['http:', 'https:'].includes(url.protocol) && !url.username && !url.password; }
+    catch { return false; }
+  }),
+  publishedDate: text(80).optional(),
+})).max(5);
 export const AIReferenceSchema = z.object({
   id, kind: z.enum(['text', 'image']), keys: z.array(z.string().min(1).max(90)).min(1).max(122),
   text: text(180000), startOffset: z.number().int().nonnegative().optional(), endOffset: z.number().int().nonnegative().optional(),
@@ -19,6 +27,7 @@ export const AIConversationMessageSchema = z.object({
   references: z.array(AIReferenceSchema).max(100).optional(),
   targets: z.array(z.string().min(1).max(90)).max(160).optional(),
   status: z.enum(['pending', 'applied', 'discarded', 'superseded', 'failed', 'stopped', 'answered', 'reverted']).optional(),
+  sources: AIWebSourcesSchema.optional(),
 });
 const AIEditInputSchema = z.object({
   article: ArticleSchema, prompt: text(4000).refine(value => value.trim()),
@@ -45,6 +54,7 @@ export const AIEditResponseSchema = z.object({
 }).strict();
 
 export const AIEditRequestSchema = AIEditInputSchema.extend({
+  webSearch: z.boolean().default(false),
   pendingChanges: z.array(z.object({ index: z.number().int().positive(), key: text(90), label: text(160), before: text(300), after: text(300) })).max(1000).default([]),
   layoutRepair: z.object({ result: AIEditResponseSchema, issue: text(2000) }).strict().optional(),
 });
