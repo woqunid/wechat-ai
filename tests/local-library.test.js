@@ -85,3 +85,16 @@ test('缺图或损坏的备份不会写入部分文章', async () => {
   await assert.rejects(writeLocalRecords({ library: [{ id: 'valid' }, {}] }));
   assert.deepEqual(await listLocalRecords('library'), []);
 });
+
+test('正文之外保存的封面也包含在备份中，导入后仍指向本地图片', async () => {
+  const source = { ...article(), publishing: { coverAssetId: 'img_cover' } };
+  for (const id of ['img_local', 'img_cover']) await saveAsset({ id, mime: 'image/png', kind: id === 'img_cover' ? 'cover' : undefined }, new Blob(['image'], { type: 'image/png' }));
+  await saveDraft({ article: source });
+  const backup = await createBackup();
+  assert.equal(backup.assets.length, 2);
+  await importBackup(backup);
+  const copy = (await listDrafts()).find(record => record.id !== source.id);
+  const cover = (await listLocalRecords('assets')).find(record => record.id === copy.article.publishing.coverAssetId);
+  assert.equal(cover.asset.kind, 'cover');
+  assert.equal(await cover.blob.text(), 'image');
+});

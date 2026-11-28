@@ -30,6 +30,7 @@ import { isUnsupportedVisionRequest, parseModelJson, runModelTask, partialMessag
 import { registerAdminRoutes } from './admin-routes.js';
 import { registerStaticAssets } from './static-assets.js';
 import { prepareWebSearch, webSearchInstructions } from './web-search.js';
+import { registerAssistRoutes } from './assist-routes.js';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 dotenv.config({ path: path.join(root, '.env') });
@@ -77,6 +78,7 @@ const visionImage = async (assetId, label) => {
 
 app.get('/api/health', (req, res) => res.json({ status: 'ok', version: '0.1.0' }));
 registerAdminRoutes(app, { envPath: path.join(root, '.env') });
+registerAssistRoutes(app);
 app.get('/api/config/status', async (req, res) => {
   let config;
   try { config = getAIConfig(); } catch { return res.json(safeAIStatus()); }
@@ -258,6 +260,8 @@ app.post('/api/articles/generate', rateLimit(10, 'RATE_GENERATE_PER_MIN'), concu
   if (typeof tone !== 'string' || !Object.hasOwn(WRITING_TONES, tone) || !validTargetLength(targetLength)) return sendError(res, 400, 'INVALID_SETTINGS', '文章设置无效');
   const profile = WritingProfileSchema.optional().safeParse(req.body?.writingProfile);
   if (!profile.success) return sendError(res, 400, 'INVALID_SETTINGS', '常用创作设置无效');
+  const outline = req.body?.outline || '';
+  if (typeof outline !== 'string' || outline.length > 4000) return sendError(res, 400, 'INVALID_SETTINGS', '大纲不能超过4000字');
   const template = templateId === undefined ? undefined : templates.find(item => item.id === templateId);
   if (templateId !== undefined && !template) return sendError(res, 400, 'INVALID_TEMPLATE', '模板不存在');
   const source = [text, ...materials].filter(Boolean).join('\n\n');
@@ -299,6 +303,7 @@ app.post('/api/articles/generate', rateLimit(10, 'RATE_GENERATE_PER_MIN'), concu
         inputData: { task: mode === 'polish' ? '润色文章，保留事实与重要细节及叙事顺序' : '基于主题和素材创作文章', mode, topic, source, ...(profile.data ? { writingProfile: profile.data } : {}), imageAssetIds: assetIds, ...(imageInputs.length ? { visibleImageAssetIds: imageInputs.map(image => image.assetId) } : {}), tone, targetLength, templateContentGuide, revision: draft ? { draft, issues: report.issues, actualBodyChars: report.length.actual } : undefined, schemaVersion: 1, previousValidationError: lastError?.message || undefined },
       };
       let output;
+      if (mode === 'create' && outline) options.inputData.outline = outline;
       try { output = await request({ ...options, imageInputs }); }
       catch (error) {
         if (!imageInputs.length || !isUnsupportedVisionRequest(error)) throw error;

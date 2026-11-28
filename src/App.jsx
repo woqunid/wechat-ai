@@ -44,6 +44,7 @@ const AIServiceSettings = React.lazy(() => import('./AIServiceSettings').then(mo
 const blank = preferences => ({
   topic: "",
   text: "",
+  outline: '',
   mode: "create",
   tone: "plain",
   targetLength: 1000,
@@ -337,6 +338,7 @@ function WorkspaceApp() {
           tone: submittedInput.tone,
           targetLength: submittedInput.targetLength,
           writingProfile: submittedInput.writingProfile,
+          outline: submittedInput.outline || '',
           assetIds: submittedInput.images.map((image) => image.id).filter(Boolean),
           ...aiRequest,
         }, {
@@ -665,6 +667,7 @@ function WorkspaceApp() {
         tone: article.settings?.tone || sourceInput.tone || "plain",
         targetLength: article.settings?.targetLength || sourceInput.targetLength || 1000,
         writingProfile: article.settings?.writingProfile || sourceInput.writingProfile,
+        outline: sourceInput.outline || '',
         assetIds: [...new Set(article.blocks.filter((block) => block.type === "image" || block.type === "imageCard").map((block) => block.assetId))],
         templateId: selected,
         ...aiRequest,
@@ -687,6 +690,7 @@ function WorkspaceApp() {
           aiConfigured={aiConfigured}
           aiPreferences={aiPreferences}
           platformStatus={platformStatus}
+          aiRequest={aiRequest}
           openService={openService}
           drafts={drafts}
           openDraft={openDraft}
@@ -718,6 +722,7 @@ function WorkspaceApp() {
           onReturnToCreate={returnToCreate}
           navigating={navigating}
           onRegenerate={regenerate}
+          sourceText={[generationInput?.text, ...(generationInput?.files || []).filter(file => file.ok).map(file => file.text)].filter(Boolean).join('\n\n')}
           article={article}
           setArticle={setArticle}
           template={template}

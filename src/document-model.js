@@ -59,7 +59,16 @@ export function reconcileHtmlArticle(previous, next) {
   };
   for (const field of ['title', 'summary']) if (previous[field] !== next[field]) {
     const existing = htmlElements(htmlTree(html)).find(node => node.attribs['data-preview-key'] === field);
-    if (existing && fresh(field)) html = replaceHtmlNode(html, existing.attribs['data-node-id'], outerHtml(fresh(field)));
+    if (existing) {
+      const target = htmlElements(existing).find(node => node.attribs['data-editor-part'] === 'runs') || existing;
+      target.children = htmlTree(escapeHtml(next[field])).children;
+      for (const child of target.children) child.parent = target;
+      html = replaceHtmlNode(html, existing.attribs['data-node-id'], outerHtml(existing));
+    } else if (fresh(field)) {
+      const title = htmlElements(htmlTree(html)).find(node => node.attribs['data-preview-key'] === 'title');
+      const added = outerHtml(fresh(field));
+      html = title ? replaceHtmlNode(html, title.attribs['data-node-id'], outerHtml(title) + added) : added + html;
+    }
   }
   for (const block of previous.blocks) if (!next.blocks.some(value => value.id === block.id)) {
     const existing = insertionNode(block.id);

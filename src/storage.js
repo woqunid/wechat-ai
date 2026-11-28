@@ -404,7 +404,7 @@ export async function localAssetReferences() {
   const visit = value => {
     if (!value || typeof value !== 'object' || value instanceof Blob) return;
     for (const [key, item] of Object.entries(value)) {
-      if ((key === 'assetId' || key === 'id') && typeof item === 'string' && /^img_[\w-]+$/.test(item)) ids.add(item);
+      if ((key === 'assetId' || key === 'id' || key === 'coverAssetId') && typeof item === 'string' && /^img_[\w-]+$/.test(item)) ids.add(item);
       else if (key === 'imageAssetIds' && Array.isArray(item)) for (const id of item) ids.add(id);
       else if (key !== 'blob') visit(item);
     }

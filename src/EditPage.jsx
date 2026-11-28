@@ -17,6 +17,7 @@ const LayoutDesigner = React.lazy(() => import('./LayoutDesigner').then(module =
 const TemplateLibrary = React.lazy(() => import('./TemplateLibrary').then(module => ({ default: module.TemplateLibrary })));
 const ArticleHistory = React.lazy(() => import('./ArticleHistory').then(module => ({ default: module.ArticleHistory })));
 const LocalLibrary = React.lazy(() => import('./LocalLibrary').then(module => ({ default: module.LocalLibrary })));
+const ArticleTools = React.lazy(() => import('./ArticleTools').then(module => ({ default: module.ArticleTools })));
 const isImageBlock = block => block.type === "image" || block.type === "imageCard";
 
 export function EditPage({
@@ -28,6 +29,7 @@ export function EditPage({
   onSnapshotSaved,
   onSnapshotCleared,
   onRegenerate,
+  sourceText,
   aiConfigured,
   aiRequest,
   openService,
@@ -54,6 +56,7 @@ export function EditPage({
   const [savingHistory, setSavingHistory] = useState(false);
   const [library, setLibrary] = useState(false);
   const [localLibrary, setLocalLibrary] = useState(false);
+  const [articleTools, setArticleTools] = useState(false);
   const [libraryOriginal, setLibraryOriginal] = useState(selected);
   const [layoutTrial, setLayoutTrial] = useState(null);
   const [layoutReset, setLayoutReset] = useState(0);
@@ -294,6 +297,13 @@ export function EditPage({
     } catch { setToast("历史记录保存失败，请检查浏览器存储空间"); }
     finally { setSavingHistory(false); }
   };
+  const saveCover = async blob => {
+    const id = uid('img');
+    const asset = { id, mime: 'image/png', filename: '文章封面.png', bytes: blob.size, kind: 'cover' };
+    await saveAsset(asset, blob);
+    setAssets(values => new Map(values).set(id, { ...asset, blob }));
+    setArticle(value => ({ ...value, publishing: { ...value.publishing, coverAssetId: id }, updatedAt: new Date().toISOString() }));
+  };
   return (
     <div className="edit-shell">
       <header className="edit-topbar">
@@ -335,6 +345,7 @@ export function EditPage({
       <div className={`edit-workspace${toolsOpen ? ' tools-open' : ''}`}>
         <main className="canvas-pane" ref={editorPane} onClickCapture={locateFromCanvas} onFocusCapture={locateFromCanvas}>
           <div className="canvas-toolbar">
+            <button className="text-link" disabled={canvasReadOnly || Boolean(aiEditor.busy)} onClick={() => setArticleTools(true)}>发布前整理</button>
             <div className="canvas-heading"><strong>{canvasArticle.layoutDesign?.name || template.name}</strong><span>{canvasReadOnly ? '方案预览' : '直接编辑'}</span></div>
             <div className="width-switch" role="group" aria-label="画布宽度">
               {[320, 375, 414, 720].map(width => <button key={width} aria-pressed={canvasWidth === width} className={canvasWidth === width ? 'on' : ''} onClick={() => setCanvasWidth(width)}>{width === 720 ? '宽屏' : width}</button>)}
@@ -407,6 +418,7 @@ export function EditPage({
         </aside>
       </div>
       {localLibrary && <React.Suspense fallback={null}><LocalLibrary article={article} assets={assets} activeKey={activeKey} onApply={next => { resetLayoutTrial(); setArticle(next); setSelected(next.templateId); }} onClose={() => setLocalLibrary(false)} setToast={setToast}/></React.Suspense>}
+      {articleTools && <React.Suspense fallback={null}><ArticleTools article={article} assets={assets} sourceText={sourceText} aiRequest={aiRequest} aiConfigured={aiConfigured} onApply={setArticle} onCover={saveCover} onLocate={locateContent} onSuggestion={text => { setSideTab('ai'); setToolsOpen(true); aiEditor.setPrompt(text); }} onClose={() => setArticleTools(false)} setToast={setToast}/></React.Suspense>}
       {library && <React.Suspense fallback={null}><TemplateLibrary
         article={article}
         template={template}

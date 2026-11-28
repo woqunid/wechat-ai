@@ -4,6 +4,7 @@ import { bodyLengthStatus, CREATION_MODES, TARGET_LENGTH_MAX, TARGET_LENGTH_MIN,
 import { AISettingsButton } from "./AISettingsButton";
 const ArticleHistory = lazy(() => import('./ArticleHistory').then(module => ({ default: module.ArticleHistory })));
 const WritingPreferences = lazy(() => import('./WritingPreferences').then(module => ({ default: module.WritingPreferences })));
+const OutlineAssistant = lazy(() => import('./OutlineAssistant').then(module => ({ default: module.OutlineAssistant })));
 
 function TargetLengthSetting({ value, mode, disabled, onChange }) {
   const [customOpen, setCustomOpen] = useState(false);
@@ -47,6 +48,7 @@ export function CreatePage({
   aiConfigured,
   aiPreferences,
   platformStatus,
+  aiRequest,
   openService,
   cancelGeneration,
   generate,
@@ -66,6 +68,7 @@ export function CreatePage({
   const isUploading = uploads.some(item => item.status !== 'error');
   const [historyOpen, setHistoryOpen] = useState(false);
   const [preferencesOpen, setPreferencesOpen] = useState(false);
+  const [outlineOpen, setOutlineOpen] = useState(false);
   const textCount =
     input.text.length +
     input.files.reduce((n, f) => n + (f.text?.length || 0), 0);
@@ -116,6 +119,7 @@ export function CreatePage({
             {input.topic.trim() && <div className="field-meta"><span>{input.topic.trim().length}/64</span></div>}
           </div>
           <div className="field-block material-field">
+            {input.mode === 'create' && <div className="local-actions"><button className="text-link" disabled={loading} onClick={() => setOutlineOpen(true)}>{input.outline ? '查看 / 调整大纲' : '先理清大纲'}</button>{input.outline && <small className="local-hint">生成时沿用已选大纲</small>}</div>}
             <label htmlFor="article-material">{input.mode === 'raw' || input.mode === 'polish' ? '原文' : '素材'}</label>
             <div className="material-editor"><textarea id="article-material" value={input.text} disabled={loading} onChange={event => setInput({ ...input, text: event.target.value })} placeholder="粘贴文字、笔记，或在下方添加文件…"/><div className="material-footer"><span className={textCount > 30000 ? 'error' : ''}>{textCount.toLocaleString()} / 30,000 字</span>{input.text && <button className="text-link" disabled={loading} onClick={() => setInput({ ...input, text: '' })}>清空</button>}</div></div>
             {inputError && (input.text || input.topic || input.files.length > 0) && <div className="field-validation">{inputError}</div>}
@@ -150,6 +154,7 @@ export function CreatePage({
         </aside>
       </section>
       {preferencesOpen && <Suspense fallback={null}><WritingPreferences input={input} onChange={value => setInput(previous => ({ ...previous, ...value }))} onClose={() => setPreferencesOpen(false)} setToast={setToast}/></Suspense>}
+      {outlineOpen && <Suspense fallback={null}><OutlineAssistant input={input} aiRequest={aiRequest} aiConfigured={aiConfigured} onApply={outline => setInput(previous => ({ ...previous, outline }))} onClose={() => setOutlineOpen(false)}/></Suspense>}
       {historyOpen && <Suspense fallback={null}><ArticleHistory
         onImported={onImported}
         drafts={drafts}

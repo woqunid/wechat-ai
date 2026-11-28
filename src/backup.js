@@ -15,7 +15,7 @@ const clean = value => {
 export function referencedImageIds(value, ids = new Set()) {
   if (!value || typeof value !== 'object') return ids;
   for (const [key, item] of Object.entries(value)) {
-    if (['id', 'assetId'].includes(key) && typeof item === 'string' && imageId.test(item)) ids.add(item);
+    if (['id', 'assetId', 'coverAssetId'].includes(key) && typeof item === 'string' && imageId.test(item)) ids.add(item);
     else if (key === 'imageAssetIds' && Array.isArray(item)) item.forEach(id => ids.add(id));
     else if (key !== 'blob') referencedImageIds(item, ids);
   }
