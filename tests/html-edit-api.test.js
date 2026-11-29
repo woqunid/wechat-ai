@@ -70,6 +70,13 @@ test('HTML 自动修改接口：选区、全文、主动定位、多轮延续与
       }
       if (input.prompt === 'stream-rejected') return body.stream ? Response.json({error:{message:'stream is not allowed'}}, {status:400}) : Response.json({output_text:JSON.stringify({message:'已回退非流式',operations:[]})});
       if (input.prompt === 'stream-failed') return new Response('data: ' + JSON.stringify({type:'response.failed',response:{error:{code:'server_error',message:'boom'}}}) + '\\n\\n', {headers:{'Content-Type':'text/event-stream'}});
+      if (input.content) {
+        if (input.designPrompt === 'layout-invalid-json') return Response.json({output_text:'not json'});
+        const design = {version:1,name:'简约线条',description:'清晰的章节与留白',page:{backgroundColor:'#FFFFFF',color:'#26332F',fontFamily:'sans',fontSize:16,lineHeight:1.9,paragraphGap:18,paddingX:16},rules:{},nodes:input.content.map(item => ({type:'content',ref:item.ref}))};
+        if (input.designPrompt === 'layout-incomplete') design.nodes.pop();
+        if (input.designPrompt === 'layout-small-line-height' || (input.designPrompt === 'layout-retry' && !input.previousValidationError)) design.rules.title = {lineHeight:1.2};
+        return Response.json({output_text:JSON.stringify(design)});
+      }
       if (['找出预算原文并告诉我内容', '解释附件内容，不要修改', '告诉我第1处改了什么', '先告诉我怎么改，不要动正文'].includes(input.prompt)) {
         const system = body.input[0].content[0].text;
         if (!system.includes('仅查找、回答、建议或按要求在对话里拟稿时，operations 必须为 []') || !system.includes('本轮未开启联网搜索')) throw new Error('Missing conversation rules');
@@ -136,6 +143,23 @@ test('HTML 自动修改接口：选区、全文、主动定位、多轮延续与
       const response = await fetch(`http://127.0.0.1:${port}/api/articles/edit`, { method: 'POST', headers: { 'Content-Type': 'application/json', ...headers }, body: JSON.stringify({ article, prompt, references: [reference], ...options }) });
       return { status: response.status, data: await response.json() };
     };
+    const design = async prompt => {
+      const response = await fetch(`http://127.0.0.1:${port}/api/articles/design`, { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({article,mode:'prompt',prompt}) });
+      return {status:response.status,data:await response.json()};
+    };
+    const designed = await design('layout-success');
+    assert.equal(designed.status, 200);
+    assert.equal(designed.data.design.name, '简约线条');
+    const repairedDesign = await design('layout-retry');
+    assert.equal(repairedDesign.status, 200);
+    assert.equal(repairedDesign.data.meta.retried, true);
+    for (const [prompt, reason] of [['layout-incomplete', /必须按原顺序引用全部内容/], ['layout-small-line-height', /rules.title.lineHeight.*1\.5/], ['layout-invalid-json', /AI 返回的版式不是完整有效的 JSON/]]) {
+      const failedDesign = await design(prompt);
+      assert.equal(failedDesign.status, 502);
+      assert.equal(failedDesign.data.error.code, 'AI_DESIGN_FAILED');
+      assert.match(failedDesign.data.error.message, reason);
+      assert.match(failedDesign.data.error.message, /当前排版已保留/);
+    }
     const full = await request('layout');
     assert.equal(full.status, 200);
     assert.match(buildAIEdit(article, full.data.operations).html, /padding:8px/);

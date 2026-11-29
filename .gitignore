@@ -3,3 +3,6 @@ dist
 .env
 .local/
 uploads
+docs/*
+.codex_tmp/
+outputs/

@@ -20,12 +20,16 @@ const respondModelFailure = (res, error, signal, { code, message, timeoutMessage
   }
   const timeout = signal.aborted || ['TimeoutError', 'AbortError'].includes(error?.name);
   const upstream = Boolean(error?.status);
+  const designReason = !timeout && !upstream && code === 'AI_DESIGN_FAILED'
+    ? error?.name === 'SyntaxError' ? 'AI 返回的版式不是完整有效的 JSON' : /\p{Script=Han}/u.test(error?.message || '') ? error.message.slice(0, 300) : ''
+    : '';
   code = timeout ? 'AI_TIMEOUT' : error?.upstreamCode === 'model_price_error' ? 'AI_UPSTREAM_CONFIG_ERROR' : upstream ? 'AI_UPSTREAM_ERROR' : code;
   if (timeout) message = timeoutMessage;
   else if (code === 'AI_UPSTREAM_CONFIG_ERROR') message = '当前模型的上游计费配置错误，请联系 AI 服务商修复或切换模型';
   else if (upstream) message = `AI 服务请求失败（HTTP ${error.status}），请检查模型和服务配置`;
+  else if (designReason) message = `新版式未通过检查（${designReason}），当前排版已保留，请调整要求后重试`;
   else if (code === 'AI_EDIT_FAILED' && error?.name !== 'ZodError' && /\p{Script=Han}/u.test(error?.message || '')) message = `修改方案未通过检查（${error.message.slice(0, 300)}），原稿已保留，可调整要求后重试`;
-  res.locals.modelFailure = { kind: timeout ? 'timeout' : upstream ? 'upstream' : 'validation', ...(error?.status ? { status: error.status } : {}), ...(error?.upstreamCode ? { upstreamCode: error.upstreamCode } : {}) };
+  res.locals.modelFailure = { kind: timeout ? 'timeout' : upstream ? 'upstream' : 'validation', ...(designReason ? { reason: designReason } : {}), ...(error?.status ? { status: error.status } : {}), ...(error?.upstreamCode ? { upstreamCode: error.upstreamCode } : {}) };
   return sendError(res, timeout ? 504 : 502, code, message);
 };
 
