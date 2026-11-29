@@ -384,7 +384,7 @@ app.post('/api/articles/edit', rateLimit(20, 'RATE_EDIT_PER_MIN'), concurrentGen
   let fallback;
   const respond = ({ result, candidate, ignored }) => meta => {
     const note = ignored.length ? `\n已忽略公众号不支持的样式：${listStyles(ignored)}${ignored.length > 6 ? ' 等' : ''}` : '';
-    res.json({ ...result, message: result.message.slice(0, 4000 - note.length) + note, changes: describeAIEdit(article, candidate), ...(input.webSearch ? { sources: input.webSearch.sources.map(({ content, ...source }) => source) } : {}), meta: meta() });
+    res.json({ ...result, message: result.message.slice(0, 4000 - note.length) + note, changes: describeAIEdit(article, candidate), ...(input.webSearch?.needed ? { sources: input.webSearch.sources.map(({ content, ...source }) => source) } : {}), meta: meta() });
   };
   const send = req.get('accept')?.includes('application/x-ndjson') ? streamNdjson(res) : null;
   let lastProgress = 0;
@@ -397,7 +397,7 @@ app.post('/api/articles/edit', rateLimit(20, 'RATE_EDIT_PER_MIN'), concurrentGen
     timeoutMs: AI_EDIT_TIMEOUT_MS,
     onDelta,
     prepare: webSearch ? async ({ request, signal }) => {
-      input.webSearch = await prepareWebSearch({ article, prompt, references, messages: input.conversation, request, signal, onProgress: send });
+      input.webSearch = await prepareWebSearch({ article, prompt, references, messages: input.conversation, attachments, request, signal, onProgress: send });
     } : undefined,
     failure: { code: 'AI_EDIT_FAILED', message: '修改方案未通过内容或版式检查，原稿已保留，请重试', timeoutMessage: '修改方案生成超时，原稿已保留，请重试' },
     async attempt({ attempt, lastError, request }) {

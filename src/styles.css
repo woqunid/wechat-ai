@@ -2304,7 +2304,7 @@ body { background: var(--bg-page); background-image: none; font-size: 14px; }
 .primary-action { height: 41px; border-radius: 6px; background: var(--text-main); box-shadow: none; font-size: 12px; }
 .primary-action:hover:not(:disabled) { transform: none; background: #394037; }
 .primary-action > svg:first-child { margin: 0; }
-.primary-action > svg:last-child { margin-left: auto; }
+.primary-action > svg:last-child:not(:first-child) { margin-left: auto; }
 .submit-note { margin-top: 9px; color: var(--text-tertiary); text-align: center; font-size: 10px; }
 .generation-feedback { display: flex; align-items: center; justify-content: space-between; gap: 7px; padding-top: 14px; margin-top: 10px; color: var(--text-secondary); font-size: 10px; }
 .generation-feedback .text-link { font-size: 10px; }
