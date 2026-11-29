@@ -4,7 +4,7 @@ import { ArticleSchema } from '../src/core.js';
 import { AIConversationMessageSchema, AIEditRequestSchema, aiEditConversation, aiEditSummary, aiEditTargets, appliedAIEditStatus, buildAIEdit, createAIReference, describeAIEdit, mergeAIEdit, revertAIEdit, validAIReference } from '../src/ai-edit.js';
 import { ensureHtmlArticle, reconcileHtmlArticle } from '../src/document-model.js';
 import { articleWithHtml, findHtmlNode, htmlElements, htmlTree, nodeText, outerHtml, sanitizeHtml } from '../src/html-document.js';
-import { clearArticleStyles } from '../src/layout-design.js';
+import { clearArticleStyles, layoutSource, validateLayoutDesign } from '../src/layout-design.js';
 import { renderArticle } from '../src/renderer.js';
 import { templates } from '../src/templates.js';
 
@@ -96,6 +96,31 @@ test('模板和独立版式可重新生成 HTML，原稿保留供撤销', () => 
   assert.notEqual(next.html, original.html);
   assert.ok(!clearArticleStyles(original).html);
   assert.equal(document().html, original.html);
+});
+
+test('AI 分组版式应用和重开保留完整内容、顺序及版式引用', () => {
+  const original = ensureHtmlArticle({ ...base(), title: '排版标题', summary: '排版摘要', blocks: [
+    { id: 'heading', type: 'heading', level: 1, text: '章节标题' },
+    { id: 'body', type: 'paragraph', runs: [{ text: '完整正文', bold: true }] },
+    { id: 'list', type: 'list', ordered: false, items: [[{ text: '第一项' }], [{ text: '第二项' }]] },
+    { id: 'quote', type: 'quote', runs: [{ text: '引用原文' }], cite: '原始出处' },
+    { id: 'photo', type: 'imageCard', assetId: 'img_first', title: '图片标题', caption: '图片说明' },
+    { id: 'divider', type: 'divider' },
+  ] });
+  const content = layoutSource(original);
+  const design = validateLayoutDesign({
+    version: 1, name: '分组版式', description: '保持文章内容与分组',
+    page: { backgroundColor: '#FFFFFF', color: '#26332F', fontFamily: 'sans', fontSize: 16, lineHeight: 1.9, paragraphGap: 18, paddingX: 16 },
+    rules: {}, nodes: [{ type: 'group', style: { backgroundColor: '#FFF7ED', paddingX: 6 }, children: content.map(item => ({ type: 'content', ref: item.ref })) }],
+  }, original);
+  const applied = reconcileHtmlArticle(original, { ...clearArticleStyles(original), layoutDesign: design });
+  for (const article of [applied, ensureHtmlArticle(applied)]) {
+    assert.deepEqual(layoutSource(article), content);
+    assert.deepEqual(validateLayoutDesign(article.layoutDesign, article), design);
+    assert.match(renderArticle(article, templates[0]).html, /background-color:#FFF7ED/);
+    assert.deepEqual(article.blocks.map(block => block.id), original.blocks.map(block => block.id));
+  }
+  assert.notEqual(applied.html, original.html);
 });
 
 test('模板切换的内容摘要保留标题级别、无序列表和引用', () => {

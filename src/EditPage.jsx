@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AlertTriangle, ArrowLeft, ArrowRight, Check, Copy, History, ImagePlus, LayoutGrid, Plus, PanelRightClose, PanelRightOpen, Undo2, Redo2, RefreshCw, Save, X } from "lucide-react";
 import { uid } from "./core";
 import { bodyCharCount, bodyLengthStatus, lengthNotice, validTargetLength } from "./creation.js";
@@ -65,6 +65,10 @@ export function EditPage({
   const [layoutReset, setLayoutReset] = useState(0);
   const [sideTab, setSideTab] = useState('templates');
   const [toolsOpen, setToolsOpen] = useState(true);
+  const handleLayoutTrial = useCallback(candidate => {
+    setLayoutTrial(candidate);
+    if (candidate && window.matchMedia('(max-width: 760px)').matches) setToolsOpen(false);
+  }, []);
   const closeModal = () => setModal(null);
   const resetLayoutTrial = () => { setLayoutTrial(null); setLayoutReset(value => value + 1); };
   const applyLayoutTrial = () => {
@@ -384,7 +388,7 @@ export function EditPage({
             <button id="ai-edit-tab" role="tab" aria-selected={sideTab === 'ai'} aria-controls="ai-edit-panel" onClick={() => setSideTab('ai')}>AI 修改{aiEditor.references.length > 0 && <span>{aiEditor.references.length}</span>}</button>
           </div>
           <div className="side-panel-content" id="templates-panel" role="tabpanel" aria-labelledby="templates-tab" hidden={sideTab !== 'templates'}>
-          <React.Suspense fallback={null}><LayoutDesigner key={article.id} article={article} setArticle={setArticle} aiRequest={aiRequest} onTrial={candidate => { setLayoutTrial(candidate); if (candidate && window.matchMedia('(max-width: 760px)').matches) setToolsOpen(false); }} resetKey={layoutReset} disabled={!aiConfigured || library || regenerating || Boolean(aiEditor.busy)} setToast={setToast} /></React.Suspense>
+          <React.Suspense fallback={null}><LayoutDesigner key={article.id} article={article} setArticle={setArticle} aiRequest={aiRequest} onTrial={handleLayoutTrial} resetKey={layoutReset} disabled={!aiConfigured || library || regenerating || Boolean(aiEditor.busy)} setToast={setToast} /></React.Suspense>
           <div className="recommend-label">
             <span>推荐模板</span>
           </div>
