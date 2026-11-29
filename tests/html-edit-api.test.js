@@ -70,6 +70,23 @@ test('HTML 自动修改接口：选区、全文、主动定位、多轮延续与
       }
       if (input.prompt === 'stream-rejected') return body.stream ? Response.json({error:{message:'stream is not allowed'}}, {status:400}) : Response.json({output_text:JSON.stringify({message:'已回退非流式',operations:[]})});
       if (input.prompt === 'stream-failed') return new Response('data: ' + JSON.stringify({type:'response.failed',response:{error:{code:'server_error',message:'boom'}}}) + '\\n\\n', {headers:{'Content-Type':'text/event-stream'}});
+      if (['找出预算原文并告诉我内容', '解释附件内容，不要修改', '告诉我第1处改了什么', '先告诉我怎么改，不要动正文'].includes(input.prompt)) {
+        const system = body.input[0].content[0].text;
+        if (!system.includes('仅查找、回答、建议或按要求在对话里拟稿时，operations 必须为 []') || !system.includes('本轮未开启联网搜索')) throw new Error('Missing conversation rules');
+        let message;
+        if (input.prompt === '找出预算原文并告诉我内容') {
+          const text = input.article.html || input.article.blocks.map(block => block.runs?.map(run => run.text).join('') || '').join('');
+          if (!text.includes('年度预算为42万元，用于设备更新。')) throw new Error('Missing full article text');
+          message = '预算段落原文：年度预算为42万元，用于设备更新。';
+        } else if (input.prompt === '解释附件内容，不要修改') {
+          if (input.attachments?.[0].text !== '年度预算为42万元，用于设备更新。') throw new Error('Missing document context');
+          message = '附件说明本年度安排42万元预算，支出用途是更新设备。';
+        } else if (input.prompt === '告诉我第1处改了什么') {
+          if (input.pendingChanges?.[0].before !== '16px' || input.pendingChanges[0].after !== '8px' || input.conversation.at(-1)?.status !== 'pending') throw new Error('Missing pending change context');
+          message = '第1处将页面内边距从16px改为8px，增加正文空间；方案仍待应用。';
+        } else message = '建议把“用于设备更新”改为“用于更新设备”，表达更直接。';
+        return Response.json({output_text:JSON.stringify({message,operations:[]})});
+      }
       if (!input.article.html || !body.input[0].content[0].text.includes('article.html')) throw new Error('Missing HTML model context');
       if ('scope' in input) throw new Error('Manual scope must not be sent');
       if ('layoutDesign' in input.article || input.article.blocks.some(block => block.runs || block.text.length > 40)) throw new Error('HTML article must send block outline only');
@@ -141,6 +158,23 @@ test('HTML 自动修改接口：选区、全文、主动定位、多轮延续与
     const followup = await request('followup', { article: current, references: [], messages });
     assert.equal(followup.status, 200);
     assert.match(buildAIEdit(current, followup.data.operations).html, /<strong/);
+    const readingArticle = articleWithHtml(article, '<p>' + '预算说明的前置内容。'.repeat(10) + '年度预算为42万元，用于设备更新。</p>');
+    const pendingArticle = buildAIEdit(article, full.data.operations);
+    for (const [prompt, options, answer] of [
+      ['找出预算原文并告诉我内容', { article: readingArticle }, '预算段落原文：年度预算为42万元，用于设备更新。'],
+      ['找出预算原文并告诉我内容', { article: { ...readingArticle, html: undefined } }, '预算段落原文：年度预算为42万元，用于设备更新。'],
+      ['解释附件内容，不要修改', { attachments: [{ kind: 'document', name: '预算.txt', text: '年度预算为42万元，用于设备更新。' }] }, '附件说明本年度安排42万元预算，支出用途是更新设备。'],
+      ['告诉我第1处改了什么', { article: pendingArticle, messages: [{ role: 'assistant', text: full.data.message, status: 'pending', targets: ['article'] }], pendingChanges: [{ index: 1, key: 'html:page', label: '页面内边距', before: '16px', after: '8px' }] }, '第1处将页面内边距从16px改为8px，增加正文空间；方案仍待应用。'],
+      ['先告诉我怎么改，不要动正文', {}, '建议把“用于设备更新”改为“用于更新设备”，表达更直接。'],
+    ]) {
+      const result = await request(prompt, { references: [], ...options });
+      assert.equal(result.status, 200);
+      assert.equal(result.data.message, answer);
+      assert.deepEqual(result.data.operations, []);
+      assert.deepEqual(result.data.changes, []);
+      const source = options.article || article;
+      assert.deepEqual(buildAIEdit(source, result.data.operations), source);
+    }
     const invalidTarget = (await request('invalid-target', { references: [] })).data.error;
     assert.equal(invalidTarget.code, 'AI_EDIT_FAILED');
     assert.match(invalidTarget.message, /修改目标不存在/);

@@ -319,6 +319,11 @@ export function useAIEdit({ article, setArticle, assets, aiRequest, disabled, on
       for (let attempt = 0; attempt < 2; attempt++) {
         result = await generate(attempt ? { result: { message: result.message, operations: result.operations }, issue: errorReport } : undefined);
         setStreamed(null);
+        if (!result.operations.length) {
+          if (controller.signal.aborted || request.current !== controller) return;
+          setMessages(previous => [...previous.map(message => message.id === userMessageId ? { ...message, status: 'answered' } : message), { id: uid('msg'), role: 'assistant', text: result.message, status: 'answered', ...(result.sources.length ? { sources: result.sources } : {}) }]);
+          return;
+        }
         next = buildAIEdit(working, result.operations, { references: selected, assetIds: insertableAssetIds });
         checkedSource = latest.current.article;
         merged = mergeAIEdit(original, next, checkedSource);
@@ -338,7 +343,7 @@ export function useAIEdit({ article, setArticle, assets, aiRequest, disabled, on
       if (latest.current.article !== checkedSource) throw new Error('检查期间正文发生变化，请重试，原稿已保留');
       if (latest.current.disabled) throw new Error('请先结束其他生成或排版试用，再重试');
       const messageId = uid('msg');
-      const applyDirectly = autoApply && hasChanges;
+      const applyDirectly = autoApply && changed && hasChanges;
       setMessages(previous => [...previous.map(message => ({ ...message, ...(message.id === userMessageId ? { status: 'answered' } : {}), ...((changed || applyDirectly) && message.id === candidate?.messageId ? { status: 'superseded' } : {}) })), { id: messageId, role: 'assistant', text: result.message, ...(result.sources.length ? { sources: result.sources } : {}), targets: aiEditTargets(result.operations, selected), ...(hasChanges && (changed || regenerate || applyDirectly) ? { status: applyDirectly ? 'applied' : 'pending', ...(applyDirectly ? { appliedBase: checkedSource, appliedNext: merged } : {}) } : {}) }]);
       if (applyDirectly) {
         setArticle({ ...merged, settings: { ...merged.settings, aiEdited: true }, updatedAt: new Date().toISOString() });
@@ -417,7 +422,7 @@ export function AIEditPanel({ editor, article, assets, disabled, onLocate }) {
   return <section className="ai-edit-panel" aria-label="AI修改对话">
     <div className="ai-edit-messages" role="log" aria-label="修改对话记录" aria-live="polite" aria-relevant="additions text">
       {editor.messages.length > 0 && <div className="ai-edit-messages-head"><button className="text-link" type="button" disabled={Boolean(editor.busy || editor.candidate)} title={editor.candidate ? '请先应用或取消当前方案' : undefined} onClick={editor.clearConversation}>清空对话</button></div>}
-      {!editor.messages.length && <div className="ai-edit-empty"><span className="ai-empty-icon"><Sparkles size={23}/></span><h3>让文章更进一步</h3><p>调整文字、图片或排版。</p><div className="ai-prompt-suggestions">{[...(hasImages ? ['把附件图片插入到合适的位置'] : []), '精简表达，保留关键信息', '优化开头，更快切入主题', '统一段落间距与文字样式'].map(text => <button type="button" key={text} disabled={disabled} onClick={() => editor.setPrompt(text)}>{text}<ArrowUp size={13}/></button>)}</div></div>}
+      {!editor.messages.length && <div className="ai-edit-empty"><span className="ai-empty-icon"><Sparkles size={23}/></span><h3>让文章更进一步</h3><p>查找原文、解读内容，或调整文字、图片和排版。</p><div className="ai-prompt-suggestions">{[...(hasImages ? ['把附件图片插入到合适的位置'] : []), '精简表达，保留关键信息', '优化开头，更快切入主题', '统一段落间距与文字样式'].map(text => <button type="button" key={text} disabled={disabled} onClick={() => editor.setPrompt(text)}>{text}<ArrowUp size={13}/></button>)}</div></div>}
       {editor.messages.map(message => <div key={message.id} className={`ai-edit-message ${message.role}`}>
         <strong>{message.role === 'user' ? '你' : <><Sparkles size={12}/>Weave AI</>}</strong><p>{message.text}</p>
         {message.webSearch && <small>允许按需联网</small>}
@@ -466,7 +471,7 @@ export function AIEditPanel({ editor, article, assets, disabled, onLocate }) {
         <label className="ai-edit-auto-apply"><input type="checkbox" checked={editor.autoApply} disabled={Boolean(editor.busy)} onChange={event => editor.setAutoApply(event.target.checked)}/>校验通过后直接应用</label>
         <label className="ai-edit-auto-apply" title="允许 AI 按需查找外部资料，润色和排版等要求可直接修改"><input type="checkbox" checked={editor.webSearch} disabled={Boolean(editor.busy || disabled)} onChange={event => editor.setWebSearch(event.target.checked)}/>联网搜索（按需）</label>
       </div>
-      <textarea aria-label="AI修改要求" value={editor.prompt} disabled={disabled} onChange={event => editor.setPrompt(event.target.value)} maxLength={4000} rows={3} placeholder={editor.candidate ? '继续调整方案…' : hasImages ? '例如：把图片放到合适的位置' : '你想如何调整？'} onKeyDown={event => { if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) { event.preventDefault(); editor.submit(); } }}/>
+      <textarea aria-label="AI修改要求" value={editor.prompt} disabled={disabled} onChange={event => editor.setPrompt(event.target.value)} maxLength={4000} rows={3} placeholder={editor.candidate ? '继续调整，或问问方案改了什么…' : hasImages ? '询问图片内容，或把图片放到合适的位置' : '查找内容、提问，或直接告诉我怎么改…'} onKeyDown={event => { if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) { event.preventDefault(); editor.submit(); } }}/>
       <div className="ai-edit-composer-footer"><div className="ai-edit-composer-tools"><button className="ai-edit-upload" type="button" aria-label="上传图片或文档" title="上传图片或文档" disabled={attachDisabled} onClick={() => fileInput.current?.click()}><Paperclip size={16}/></button><button className={`ai-edit-upload${linkOpen ? ' on' : ''}`} type="button" aria-label="添加图片链接" aria-expanded={linkOpen} title="添加图床图片链接" disabled={attachDisabled} onClick={() => setLinkOpen(value => !value)}><Link2 size={16}/></button></div><span>Enter 发送 · Shift + Enter 换行</span>{editor.busy ? <button className="ai-edit-send stop" type="button" onClick={editor.stop} aria-label="停止生成"><Square size={13}/></button> : <button className="ai-edit-send" type="submit" aria-label="发送修改要求" disabled={disabled || editor.attachmentBusy || editor.attachmentsReady === false || !editor.prompt.trim() || editor.invalidReferences.length > 0 || Boolean(editor.problem)}><ArrowUp size={18}/></button>}</div>
       {editor.attachmentBusy && <p className="ai-edit-upload-progress" role="status"><RefreshCw size={12} className="spin"/>{linkOpen ? '正在读取图片链接…' : '正在处理附件…'}</p>}
       {editor.invalidReferences.length > 0 && <p className="ai-edit-reference-warning" role="status">请移除失效引用后重选。</p>}
